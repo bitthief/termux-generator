@@ -71,9 +71,9 @@ jobs:
           df -B1 --output=avail,used / | tail -n 1 | sed 's/^/after-free /' | tee -a "$RUNNER_TEMP/disk-free.txt"
       - name: Start the disk sampler (every 30 s, for A's measurement)
         run: |
-          mkdir -p opsbook-out/ci
+          # under RUNNER_TEMP: opsbook-build.sh refuses an --out that is not empty
           nohup bash -c 'while :; do printf "%s %s\n" "$(date -u +%FT%TZ)" "$(df -B1 --output=used,avail / | tail -n 1)"; sleep 30; done' \
-            > opsbook-out/ci/disk-samples.txt 2>/dev/null &
+            > "$RUNNER_TEMP/disk-samples.txt" 2>/dev/null &
           echo $! > "$RUNNER_TEMP/sampler.pid"
           date -u +%s > "$RUNNER_TEMP/build-start"
       - name: Tests
@@ -95,11 +95,11 @@ jobs:
         run: |
           kill "$(cat "$RUNNER_TEMP/sampler.pid" 2>/dev/null)" 2>/dev/null || true
           mkdir -p opsbook-out/ci
-          f=opsbook-out/ci/disk-samples.txt
+          f="$RUNNER_TEMP/disk-samples.txt"; touch "$f"; cp "$f" opsbook-out/ci/disk-samples.txt
           {
             cat "$RUNNER_TEMP/disk-free.txt" 2>/dev/null
             echo "build_seconds $(( $(date -u +%s) - $(cat "$RUNNER_TEMP/build-start" 2>/dev/null || date -u +%s) ))"
-            echo "samples $(grep -c . "$f" 2>/dev/null || echo 0)"
+            echo "samples $(grep -c . "$f" || true)"
             echo "peak_used_bytes $(awk 'BEGIN{m=0} $2>m{m=$2} END{print m}' "$f" 2>/dev/null)"
             echo "least_avail_bytes $(awk 'NR==1{m=$3} $3<m{m=$3} END{print m+0}' "$f" 2>/dev/null)"
             echo "nproc $(nproc)"
