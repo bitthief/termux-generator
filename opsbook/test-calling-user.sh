@@ -27,6 +27,7 @@ B="$T/pk/packages/termux-tools/build.sh"
 t "the patched recipe parses" 'bash -n "$B"'
 t "pre_configure calls the function before autoreconf, and stops the build when it fails" \
   'awk "/opsbook_calling_user_default \"\\\$TERMUX_PKG_SRCDIR\/scripts\" \|\| termux_error_exit/{a=NR} /autoreconf -vfi/{b=NR} END{exit !(a && (!b || a<b))}" "$B"'
+# shellcheck disable=SC2034  # read by the check below, inside the string t evals
 after="$(ls "$REPO/f-droid-patches/bootstrap-patches" | sort | grep -n -E '^(name-change-helper|opsbook-termux-tools-calling-user)\.patch$' | cut -d: -f2 | tr '\n' ' ')"
 t "it sorts after name-change-helper.patch (the same recipe, applied in sort order)" '[ "$after" = "name-change-helper.patch opsbook-termux-tools-calling-user.patch " ]'
 # shellcheck disable=SC1090  # the function and its count, cut out of the patched recipe

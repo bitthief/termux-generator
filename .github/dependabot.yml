@@ -1,0 +1,9 @@
+version: 2
+updates:
+  # the pinned actions of every workflow (a bump arrives as a pull request with the new commit SHA; nothing in CI runs
+  # on pull requests, so it is reviewed and merged by hand)
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
