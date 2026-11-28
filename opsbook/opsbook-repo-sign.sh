@@ -97,7 +97,7 @@ for repo in "${REPOS[@]}"; do
     [ "$(rec_field "$rec" release_sha256)" = "$(sha256sum "$repo/dists/stable/Release" | cut -d' ' -f1)" ] \
         || die "--repo '$repo': its Release is not the one REPO-VERIFIED names (changed after the check)"
     # Valid-Until: a Release with fewer than 60 days left is not signed, so a re-sign always re-dates first
-    python3 "$HERE/opsbook-repo.py" verify --repo "$repo" --min-valid-days "$MIN_VALID_DAYS" >/dev/null \
+    python3 -I "$HERE/opsbook-repo.py" verify --repo "$repo" --min-valid-days "$MIN_VALID_DAYS" >/dev/null \
         || die "--repo '$repo' does not verify unsigned, or its Valid-Until is under $MIN_VALID_DAYS days off (opsbook-repo.py verify --repo '$repo' --min-valid-days $MIN_VALID_DAYS; redate re-dates it)"
 done
 
@@ -121,6 +121,6 @@ for repo in "${REPOS[@]}"; do
     [ "$(rec_field "$(record_of "$repo")" release_sha256)" = "$(sha256sum "$d/Release" | cut -d' ' -f1)" ] \
         || { rm -f "$d/InRelease" "$d/Release.gpg"; die "--repo '$repo': its Release changed while it was signed - the signatures are removed, nothing of it is to be published"; }
     (cd "$repo" && find . -type f ! -name SHA256SUMS | sed 's|^\./||' | LC_ALL=C sort | xargs -d '\n' sha256sum > SHA256SUMS)
-    python3 "$HERE/opsbook-repo.py" verify --repo "$repo" --keyring "$PUB"
+    python3 -I "$HERE/opsbook-repo.py" verify --repo "$repo" --keyring "$PUB"
     echo "signed: $repo ($KEY)"
 done

@@ -107,7 +107,12 @@ opsbook/opsbook-build.sh --repo-url-base https://<host> --repo-key opsbook/repo-
   the hub's main, the artifact `opsbook-<profile>-repo` (one `repo.tar`) attested by that workflow at that commit
   (`gh attestation verify`, self-hosted runners denied), and the repository inside (files and folders under `repo/`
   only, `opsbook-repo.py verify`, the profile's Codename and Label, every name of `packages.list` at that commit
-  present). A local build's `REPO-BUILT` alone is no longer signed - nor re-signed: a repository published
+  present), and the build's inputs are this machine's - read from the debs themselves (the key-only sshd's keys, port,
+  listen address and user in bash, apt's sources.list, termux-keyring's key) against `opsbook/local.conf`, and the
+  `BUILDINFO` in `repo.tar` naming the run's commit and the termux-packages pin committed there
+  (`opsbook/termux-packages.pin`), so a repository variable changed on GitHub without a commit gives no signable
+  build. An older successful run verifies too (its age is shown): signing it is the signer's downgrade, not one the
+  script refuses. A local build's `REPO-BUILT` alone is no longer signed - nor re-signed: a repository published
   before this change carries only `REPO-BUILT` and is replaced by a verified build before its Valid-Until. After the two signatures the Release is compared
   with the record once more; a Release that changed meanwhile loses both signatures. That record is a guard against
   signing the wrong folder, not a proof against someone who can write to this account; the attestation trusts

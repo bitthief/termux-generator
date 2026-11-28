@@ -1,11 +1,10 @@
 # opsbook: a BUILD CHECK of one profile's Termux and its package repository on a GitHub runner (opsbook/README.md,
 # "The profiles' own package repository"). NOT RUN YET - written from the local build.
 #
-# Its output is never signed and never published. Only what the signing machine builds itself is signed and published:
-# a runner, an action or a builder image we do not hold could put anything into the debs and the
-# bootstrap, and a hash list written by the same job proves nothing about them. opsbook-repo-sign.sh refuses a
-# repository without a REPO-BUILT record of the signing machine's own build, so this artifact cannot be signed by
-# mistake. What the run is good for: it says whether the fork still builds, and its logs and file lists can be
+# Its output is never signed and never published: it carries no build provenance attestation and is not
+# opsbook-build.yml, the one workflow opsbook-repo-verify.sh accepts, and opsbook-repo-sign.sh signs only beside the
+# REPO-VERIFIED record that verifier writes - a hash list written by the same job proves nothing, so this artifact
+# cannot be signed by mistake. What the run is good for: it says whether the fork still builds, and its logs and file lists can be
 # compared with the local build's.
 #
 # The inputs are public (the PUBLIC ssh key the sshd accepts in the repository variable OPSBOOK_AUTHORIZED_KEY, the
