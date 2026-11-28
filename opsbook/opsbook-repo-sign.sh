@@ -2,12 +2,13 @@
 # opsbook-repo-sign.sh - sign a profile repository built by opsbook-repo.py: dists/stable/InRelease (clear-signed)
 # and dists/stable/Release.gpg (detached), then SHA256SUMS again and a verify with the key's public half.
 #
-# Only a repository this machine built is signed: beside each --repo DIR the build leaves DIR/../REPO-BUILT
-# (opsbook-build.sh writes it after the profile's build and every read-back check passed), naming this host, the
-# fork's commit and the Release's sha256. Without that file, with another host's name, another Release or a
-# build from a changed tree (fork_dirty other than no), nothing is signed. Output of the GitHub workflow is a build check and is never signed: a hash list made by the job that
-# made the files proves nothing about them. The file is a guard against signing the wrong folder, not a proof
-# against someone who can write here.
+# Only a repository this machine VERIFIED is signed: beside each --repo DIR, DIR/../REPO-VERIFIED, written by
+# opsbook-repo-verify.sh after it checked the build workflow's run on GitHub (by run id: our workflow, our main, our
+# repository, success), that the run's commit is on the hub's main, the artifact's build provenance attestation and
+# the repository inside - naming this host, the run, its commit and the Release's sha256. Without that file, with
+# another host's name, a failed check or another Release, nothing is signed. A REPO-BUILT record alone (a local
+# build) is not signed any more: the record says who checked the bytes, not who built them. The file is a guard
+# against signing the wrong folder, not a proof against someone who can write here.
 #
 # A Release whose Valid-Until is fewer than 60 days off is not signed (the Release is valid 90 days):
 # `opsbook-repo.py redate --repo DIR` gives it a new Date and Valid-Until first, so every signature is over a
@@ -39,7 +40,7 @@ while [ $# -gt 0 ]; do
         --key) need_arg "$@"; KEY="$2"; shift ;;
         --repo) need_arg "$@"; REPOS+=("$2"); shift ;;
         --export-key) need_arg "$@"; EXPORT="$2"; shift ;;
-        -h|--help) sed -n '2,24p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '2,25p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) die "unknown option '$1'" ;;
     esac
     shift
@@ -81,16 +82,18 @@ if [ -n "$EXPORT" ]; then
 fi
 
 [ "${#REPOS[@]}" -gt 0 ] || die "--repo is required (one or more)"
-built_field() { sed -n "s/^$2: //p" "$1" | head -n 1; }
+rec_field() { sed -n "s/^$2: //p" "$1" | head -n 1; }
+record_of() { echo "$(cd "$1/.." && pwd)/REPO-VERIFIED"; }
 for repo in "${REPOS[@]}"; do
     [ -f "$repo/dists/stable/Release" ] || die "--repo '$repo': no dists/stable/Release (opsbook-repo.py build first)"
-    built="$(cd "$repo/.." && pwd)/REPO-BUILT"
-    [ -f "$built" ] && [ ! -L "$built" ] || die "--repo '$repo': no REPO-BUILT beside it - only a repository opsbook-build.sh built here, with every check passed, is signed"
-    [ "$(built_field "$built" checks)" = passed ] || die "--repo '$repo': REPO-BUILT does not say 'checks: passed'"
-    [ "$(built_field "$built" fork_dirty)" = no ] || die "--repo '$repo': REPO-BUILT does not say 'fork_dirty: no' - a build from a changed tree is not signed (commit, then build again)"
-    [ "$(built_field "$built" built_on)" = "$(hostname)" ] || die "--repo '$repo': built on '$(built_field "$built" built_on)', this is '$(hostname)' - output of another machine or of the workflow is never signed"
-    [ "$(built_field "$built" release_sha256)" = "$(sha256sum "$repo/dists/stable/Release" | cut -d' ' -f1)" ] \
-        || die "--repo '$repo': its Release is not the one REPO-BUILT names (changed after the build)"
+    rec="$(record_of "$repo")"
+    [ -f "$rec" ] && [ ! -L "$rec" ] || die "--repo '$repo': no REPO-VERIFIED beside it - only a repository opsbook-repo-verify.sh checked here is signed (a REPO-BUILT local build is not)"
+    [ "$(rec_field "$rec" checks)" = passed ] || die "--repo '$repo': REPO-VERIFIED does not say 'checks: passed'"
+    [ "$(rec_field "$rec" verified_on)" = "$(hostname)" ] || die "--repo '$repo': verified on '$(rec_field "$rec" verified_on)', this is '$(hostname)' - another machine's record is never signed"
+    [[ "$(rec_field "$rec" run_id)" =~ ^[0-9]+$ ]] && [[ "$(rec_field "$rec" head_sha)" =~ ^[0-9a-f]{40}$ ]] \
+        || die "--repo '$repo': REPO-VERIFIED names no run id and commit"
+    [ "$(rec_field "$rec" release_sha256)" = "$(sha256sum "$repo/dists/stable/Release" | cut -d' ' -f1)" ] \
+        || die "--repo '$repo': its Release is not the one REPO-VERIFIED names (changed after the check)"
     # Valid-Until: a Release with fewer than 60 days left is not signed, so a re-sign always re-dates first
     python3 "$HERE/opsbook-repo.py" verify --repo "$repo" --min-valid-days "$MIN_VALID_DAYS" >/dev/null \
         || die "--repo '$repo' does not verify unsigned, or its Valid-Until is under $MIN_VALID_DAYS days off (opsbook-repo.py verify --repo '$repo' --min-valid-days $MIN_VALID_DAYS; redate re-dates it)"
@@ -112,8 +115,8 @@ for repo in "${REPOS[@]}"; do
     gpg_pass --local-user "$KEY!" --digest-algo SHA512 --clearsign --output "$d/InRelease" "$d/Release"
     gpg_pass --local-user "$KEY!" --digest-algo SHA512 --armor --detach-sign --output "$d/Release.gpg" "$d/Release"
     chmod 0644 "$d/InRelease" "$d/Release.gpg"
-    # What was signed is still the built Release: the check before the signing and the two gpg calls are apart in time.
-    [ "$(built_field "$(cd "$repo/.." && pwd)/REPO-BUILT" release_sha256)" = "$(sha256sum "$d/Release" | cut -d' ' -f1)" ] \
+    # What was signed is still the verified Release: the check before the signing and the two gpg calls are apart in time.
+    [ "$(rec_field "$(record_of "$repo")" release_sha256)" = "$(sha256sum "$d/Release" | cut -d' ' -f1)" ] \
         || { rm -f "$d/InRelease" "$d/Release.gpg"; die "--repo '$repo': its Release changed while it was signed - the signatures are removed, nothing of it is to be published"; }
     (cd "$repo" && find . -type f ! -name SHA256SUMS | sed 's|^\./||' | LC_ALL=C sort | xargs -d '\n' sha256sum > SHA256SUMS)
     python3 "$HERE/opsbook-repo.py" verify --repo "$repo" --keyring "$PUB"

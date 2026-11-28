@@ -322,8 +322,8 @@ def cmd_build(args):
 
 def cmd_redate(args):
     """A new Date and Valid-Until for a repository whose packages did not change: the signatures go (they were over
-    the old text), SHA256SUMS is written again, and a REPO-BUILT beside the repository that named the old Release
-    names the new one - a record that did not name it is left alone, so the sign script still refuses."""
+    the old text), SHA256SUMS is written again, and a REPO-VERIFIED or REPO-BUILT beside the repository that named the
+    old Release names the new one - a record that did not name it is left alone, so the sign script still refuses."""
     valid_days = valid_days_of(args)
     root = os.path.abspath(args.repo)
     dists = os.path.join(root, "dists", SUITE)
@@ -352,17 +352,20 @@ def cmd_redate(args):
             os.remove(os.path.join(dists, name))
     write_bytes(release_path, "\n".join(lines).encode("utf-8"))
     write_sums(root)
-    built = os.path.join(os.path.dirname(root), "REPO-BUILT")
-    kept = "no REPO-BUILT names it"
-    if os.path.isfile(built) and not os.path.islink(built):
+    notes = []
+    for record in ("REPO-VERIFIED", "REPO-BUILT"):
+        built = os.path.join(os.path.dirname(root), record)
+        if not os.path.isfile(built) or os.path.islink(built):
+            continue
         with open(built, encoding="utf-8") as f:
             text = f.read()
         if f"release_sha256: {old_sha}\n" in text:
             write_bytes(built, text.replace(f"release_sha256: {old_sha}\n",
                                             f"release_sha256: {sha256_file(release_path)}\n").encode("utf-8"))
-            kept = "REPO-BUILT names the new Release"
+            notes.append(f"{record} names the new Release")
         else:
-            kept = "REPO-BUILT named another Release and is left as it was"
+            notes.append(f"{record} named another Release and is left as it was")
+    kept = "; ".join(notes) or "no REPO-VERIFIED or REPO-BUILT names it"
     print(f"redate: {root} - valid {valid_days} days from {release_date(date)}, unsigned again, {kept}")
     return 0
 

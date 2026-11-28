@@ -261,6 +261,11 @@ else
         { echo "checks: ${3:-passed}"; echo "built_on: ${2:-$(hostname)}"; echo "instance: termux.island"; echo "fork_dirty: ${4:-no}"
           echo "release_sha256: $(sha256sum "$1/dists/stable/Release" | cut -d' ' -f1)"; } > "$1/../REPO-BUILT"
     }
+    mkverified() { # mkverified <repo> [host] [checks] [run id]: the record opsbook-repo-verify.sh leaves beside a repository
+        { echo "checks: ${3:-passed}"; echo "verified_on: ${2:-$(hostname)}"; echo "instance: termux.island"; echo "run_id: ${4-7}"
+          echo "head_sha: 0123456789abcdef0123456789abcdef01234567"
+          echo "release_sha256: $(sha256sum "$1/dists/stable/Release" | cut -d' ' -f1)"; } > "$1/../REPO-VERIFIED"
+    }
     expect "build" python3 "$REPO/opsbook/opsbook-repo.py" build --debs "$D" --out "$R" --instance termux.island --date "$NOW"
     expect "verify (unsigned)" python3 "$REPO/opsbook/opsbook-repo.py" verify --repo "$R"
     idx="$R/dists/stable/main/binary-aarch64/Packages"
@@ -319,6 +324,8 @@ else
     if [ "$(sed -n 's/^release_sha256: //p' "$T/b3/REPO-BUILT")" = "$(sha256sum "$R3/dists/stable/Release" | cut -d' ' -f1)" ]; then ok "  REPO-BUILT names the new Release"; else bad "  REPO-BUILT names the new Release"; fi
     sed -i 's/^release_sha256: .*/release_sha256: 0000/' "$T/b3/REPO-BUILT"
     python3 "$PY" redate --repo "$R3" >/dev/null 2>&1
+    mkverified "$R3"; python3 "$PY" redate --repo "$R3" >/dev/null 2>&1
+    if [ "$(sed -n 's/^release_sha256: //p' "$T/b3/REPO-VERIFIED")" = "$(sha256sum "$R3/dists/stable/Release" | cut -d' ' -f1)" ]; then ok "  a REPO-VERIFIED that named the old Release names the new one"; else bad "  a REPO-VERIFIED that named the old Release names the new one"; fi
     if grep -qx 'release_sha256: 0000' "$T/b3/REPO-BUILT"; then ok "  a REPO-BUILT that named another Release is left as it was"; else bad "  a REPO-BUILT that named another Release is left as it was"; fi
 
     # a control file cannot write into the index: the index's own fields and any field named twice are refused
@@ -346,24 +353,28 @@ else
         if [ -z "$FPR" ]; then
             echo "  [SKIP] no throwaway key could be made: signing is not tested"
         else
-            # only a repository built here, by a build whose checks passed, is signed
-            refuse "sign refuses a repository without REPO-BUILT" env OPSBOOK_REPO_SIGN_PASS=test-pass "$S" --gnupghome "$GH" --key "$FPR" --repo "$R"
-            mkbuilt "$R" some-runner
-            refuse "sign refuses a repository built on another host" env OPSBOOK_REPO_SIGN_PASS=test-pass "$S" --gnupghome "$GH" --key "$FPR" --repo "$R"
-            mkbuilt "$R" "" failed
-            refuse "sign refuses a repository whose checks did not pass" env OPSBOOK_REPO_SIGN_PASS=test-pass "$S" --gnupghome "$GH" --key "$FPR" --repo "$R"
-            mkbuilt "$R"; sed -i 's/^release_sha256: .*/release_sha256: 0000/' "$T/b1/REPO-BUILT"
-            refuse "sign refuses a Release that is not the built one" env OPSBOOK_REPO_SIGN_PASS=test-pass "$S" --gnupghome "$GH" --key "$FPR" --repo "$R"
-            mkbuilt "$R" "" passed yes
-            refuse "sign refuses a build from a changed tree (fork_dirty: yes)" env OPSBOOK_REPO_SIGN_PASS=test-pass "$S" --gnupghome "$GH" --key "$FPR" --repo "$R"
-            sed -i '/^fork_dirty: /d' "$T/b1/REPO-BUILT"
-            refuse "  and one whose record does not say fork_dirty at all" env OPSBOOK_REPO_SIGN_PASS=test-pass "$S" --gnupghome "$GH" --key "$FPR" --repo "$R"
+            # only a repository verified here (opsbook-repo-verify.sh: the run, the commit, the attestation, the tree) is signed
+            refuse "sign refuses a repository without a record" env OPSBOOK_REPO_SIGN_PASS=test-pass "$S" --gnupghome "$GH" --key "$FPR" --repo "$R"
+            mkbuilt "$R"
+            refuse "sign refuses a repository with only REPO-BUILT (a local build)" env OPSBOOK_REPO_SIGN_PASS=test-pass "$S" --gnupghome "$GH" --key "$FPR" --repo "$R"
+            rm -f "$T/b1/REPO-BUILT"
+            mkverified "$R" some-runner
+            refuse "sign refuses a record written on another host" env OPSBOOK_REPO_SIGN_PASS=test-pass "$S" --gnupghome "$GH" --key "$FPR" --repo "$R"
+            mkverified "$R" "" failed
+            refuse "sign refuses a record whose checks did not pass" env OPSBOOK_REPO_SIGN_PASS=test-pass "$S" --gnupghome "$GH" --key "$FPR" --repo "$R"
+            mkverified "$R"; sed -i 's/^release_sha256: .*/release_sha256: 0000/' "$T/b1/REPO-VERIFIED"
+            refuse "sign refuses a Release that is not the verified one" env OPSBOOK_REPO_SIGN_PASS=test-pass "$S" --gnupghome "$GH" --key "$FPR" --repo "$R"
+            mkverified "$R" "" passed ""
+            refuse "sign refuses a record that names no run" env OPSBOOK_REPO_SIGN_PASS=test-pass "$S" --gnupghome "$GH" --key "$FPR" --repo "$R"
+            ln -sf /dev/null "$T/b1/REPO-VERIFIED"
+            refuse "sign refuses a record that is a link" env OPSBOOK_REPO_SIGN_PASS=test-pass "$S" --gnupghome "$GH" --key "$FPR" --repo "$R"
+            rm -f "$T/b1/REPO-VERIFIED"
             mkdir -p "$T/b4"; R4="$T/b4/repo"
             python3 "$PY" build --debs "$D" --out "$R4" --instance termux.island --date "$((NOW - 40 * 86400))" >/dev/null 2>&1
-            mkbuilt "$R4"
+            mkverified "$R4"
             refuse "sign refuses a Release with fewer than 60 days left" env OPSBOOK_REPO_SIGN_PASS=test-pass "$S" --gnupghome "$GH" --key "$FPR" --repo "$R4"
             refuse "  and none of those left an InRelease" test -e "$R/dists/stable/InRelease" -o -e "$R4/dists/stable/InRelease"
-            mkbuilt "$R"; mkbuilt "$R2"
+            mkverified "$R"; mkverified "$R2"
             expect "without the passphrase: lists, signs nothing" "$S" --gnupghome "$GH" --key "$FPR" --repo "$R"
             refuse "  and left no InRelease" test -e "$R/dists/stable/InRelease"
             # every child the script starts is recorded with whether the passphrase's VALUE was anywhere in its
@@ -380,7 +391,7 @@ else
             if [ "$(tail -n 1 "$T/spy.log")" = "gpgconf clean" ]; then ok "  and the home's daemons are stopped last"; else bad "  and the home's daemons are stopped last"; fi
             # a Release that changes between the check and the signatures: gpg is wrapped to change it at the detached one
             mkdir -p "$T/b5" "$T/race"; R5="$T/b5/repo"
-            python3 "$PY" build --debs "$D" --out "$R5" --instance termux.island --date "$NOW" >/dev/null 2>&1; mkbuilt "$R5"
+            python3 "$PY" build --debs "$D" --out "$R5" --instance termux.island --date "$NOW" >/dev/null 2>&1; mkverified "$R5"
             printf '#!/bin/sh\ncase " $* " in *" --detach-sign "*) echo "X-Late: 1" >> "%s/dists/stable/Release" ;; esac\nexec "%s" "$@"\n' "$R5" "$(command -v gpg)" > "$T/race/gpg"; chmod +x "$T/race/gpg"
             refuse "sign fails when the Release changes while it is signed" env PATH="$T/race:$PATH" OPSBOOK_REPO_SIGN_PASS=test-pass "$S" --gnupghome "$GH" --key "$FPR" --repo "$R5"
             refuse "  and leaves no signature behind" test -e "$R5/dists/stable/InRelease" -o -e "$R5/dists/stable/Release.gpg"
@@ -415,6 +426,93 @@ else
     else
         echo "  [SKIP] gpg or gpgv not on PATH: signing is not tested"
     fi
+fi
+
+# --- 4. opsbook-repo-verify.sh: a workflow run's repository checked before signing (gh stubbed, a local hub) ----------
+echo "verify a workflow run:"
+if [ -z "${D:-}" ] || [ ! -d "${D:-/nonexistent}" ] || ! command -v git >/dev/null 2>&1; then
+    echo "  [SKIP] no test debs (ar missing) or no git: the verifier is not tested"
+else
+    V="$T/v"; mkdir -p "$V/bin" "$V/art"
+    VER="$REPO/opsbook/opsbook-repo-verify.sh"
+    # a hub with main, and a clone of it: the run's commit carries packages.list naming alpha and beta
+    git init -q --bare "$V/hub.git"
+    git -c init.defaultBranch=main init -q "$V/clone"
+    mkdir -p "$V/clone/opsbook"; printf '# test\nalpha\nbeta  # a comment\n' > "$V/clone/opsbook/packages.list"
+    git -C "$V/clone" add opsbook/packages.list
+    git -C "$V/clone" -c user.name=t -c user.email=t@example -c commit.gpgsign=false commit -q -m one
+    git -C "$V/clone" remote add origin "$V/hub.git"; git -C "$V/clone" push -q origin HEAD:refs/heads/main
+    SHA1="$(git -C "$V/clone" rev-parse HEAD)"
+    printf 'zeta\n' >> "$V/clone/opsbook/packages.list"
+    git -C "$V/clone" -c user.name=t -c user.email=t@example -c commit.gpgsign=false commit -q -am two
+    git -C "$V/clone" push -q origin HEAD:refs/heads/main
+    SHA2="$(git -C "$V/clone" rev-parse HEAD)"
+    # the artifact: repo.tar of a repository built for the profile
+    mktar() { # mktar <instance> <tar> [tamper]: a repository laid out and tarred as the workflow does
+        local b; b="$(mktemp -d "$V/b.XXXXXX")"
+        python3 "$REPO/opsbook/opsbook-repo.py" build --debs "$D" --out "$b/repo" --instance "$1" >/dev/null 2>&1
+        if [ -n "${3:-}" ]; then f="$(find "$b/repo/pool" -name '*.deb' | head -n 1)"; printf 'x' >> "$f"; fi
+        tar -C "$b" -cf "$2" repo
+    }
+    mktar termux.island "$V/good.tar"
+    # gh: the run's fields from GH_META, the artifact copied from GH_ART, the attestation's answer from GH_ATTEST
+    cat > "$V/bin/gh" <<'GH'
+#!/bin/sh
+case "$1 $2" in
+  "api repos/"*) printf '%s\n' "$GH_META" ;;
+  "run download") while [ $# -gt 0 ]; do [ "$1" = -D ] && dest="$2"; shift; done; cp -a "$GH_ART"/. "$dest"/ ;;
+  "attestation verify") echo '[]'; exit "${GH_ATTEST:-0}" ;;
+  *) echo "gh stub: $*" >&2; exit 9 ;;
+esac
+GH
+    chmod +x "$V/bin/gh"
+    good_meta() { echo ".github/workflows/opsbook-build.yml|schedule|main|o/r|completed|success|${1:-$SHA1}"; }
+    vn=0
+    vrun() { # vrun <meta> <artifact dir> [attest rc] [profile]: the verifier against the stubs; its output in $V/out.txt
+        vn=$((vn + 1)); VOUT="$V/out$vn"
+        PATH="$V/bin:$PATH" GH_META="$1" GH_ART="$2" GH_ATTEST="${3:-0}" \
+            "$VER" --gh-repo o/r --run-id 5 --profile "${4:-island}" --out "$VOUT" --clone "$V/clone" > "$V/out.txt" 2>&1
+    }
+    art() { local a; a="$(mktemp -d "$V/art.XXXXXX")"; cp "$1" "$a/repo.tar"; echo "$a"; }
+    GOOD="$(art "$V/good.tar")"
+    expect "a run that passes every check is verified" vrun "$(good_meta)" "$GOOD"
+    rec="$VOUT/REPO-VERIFIED"
+    if [ -f "$rec" ] && grep -qx 'checks: passed' "$rec" && grep -qx "verified_on: $(hostname)" "$rec" && grep -qx 'run_id: 5' "$rec" \
+        && grep -qx "head_sha: $SHA1" "$rec" && grep -qx "release_sha256: $(sha256sum "$VOUT/repo/dists/stable/Release" | cut -d' ' -f1)" "$rec"; then
+        ok "  REPO-VERIFIED names the check, this host, the run, its commit and the Release the sign script re-reads"
+    else bad "  REPO-VERIFIED names the check, this host, the run, its commit and the Release the sign script re-reads"; fi
+    refuse "another workflow file" vrun ".github/workflows/other.yml|schedule|main|o/r|completed|success|$SHA1" "$GOOD"
+    refuse "a pull_request run" vrun ".github/workflows/opsbook-build.yml|pull_request|main|o/r|completed|success|$SHA1" "$GOOD"
+    refuse "a run on another branch" vrun ".github/workflows/opsbook-build.yml|push|dev|o/r|completed|success|$SHA1" "$GOOD"
+    refuse "a run from a fork" vrun ".github/workflows/opsbook-build.yml|push|main|x/r|completed|success|$SHA1" "$GOOD"
+    refuse "a run with no repository in the answer (null)" vrun ".github/workflows/opsbook-build.yml|push|main|-|completed|success|$SHA1" "$GOOD"
+    refuse "a failed run" vrun ".github/workflows/opsbook-build.yml|push|main|o/r|completed|failure|$SHA1" "$GOOD"
+    refuse "a commit that is not on the hub's main" vrun "$(good_meta 0123456789abcdef0123456789abcdef01234567)" "$GOOD"
+    refuse "a failed attestation" vrun "$(good_meta)" "$GOOD" 1
+    EXTRA="$(art "$V/good.tar")"; echo x > "$EXTRA/notes.txt"
+    refuse "an artifact with another file beside repo.tar" vrun "$(good_meta)" "$EXTRA"
+    LB="$(mktemp -d "$V/l.XXXXXX")"; mkdir -p "$LB/repo"; ln -s /etc/passwd "$LB/repo/link"; tar -C "$LB" -cf "$V/link.tar" repo
+    refuse "a repo.tar with a symbolic link" vrun "$(good_meta)" "$(art "$V/link.tar")"
+    DB="$(mktemp -d "$V/d.XXXXXX")"; mkdir -p "$DB/repo/x"; echo y > "$DB/evil"; tar -C "$DB" -cf "$V/dots.tar" repo/x/../../evil 2>/dev/null || tar -C "$DB" -cf "$V/dots.tar" repo evil
+    refuse "a repo.tar with a path outside repo/" vrun "$(good_meta)" "$(art "$V/dots.tar")"
+    refuse "  and nothing landed outside the output folder" test -e "$V/evil"
+    python3 -I -c 'import io, sys, tarfile
+t = tarfile.open(sys.argv[1], "w")
+for n in ("repo/", "repo/../evil2"):
+    i = tarfile.TarInfo(n); i.type = tarfile.DIRTYPE if n.endswith("/") else tarfile.REGTYPE; d = b"" if i.isdir() else b"x"; i.size = len(d)
+    t.addfile(i, io.BytesIO(d))
+t.close()' "$V/dotdot.tar"
+    refuse "a repo.tar with a repo/../ path" vrun "$(good_meta)" "$(art "$V/dotdot.tar")"
+    refuse "  and nothing landed beside the output folder" test -e "$VOUT/../evil2" -o -e "$V/evil2"
+    mktar termux.island "$V/tamper.tar" tamper
+    refuse "a pool file changed after the index was made" vrun "$(good_meta)" "$(art "$V/tamper.tar")"
+    mktar termux.knox "$V/knox.tar"
+    refuse "the other profile's repository" vrun "$(good_meta)" "$(art "$V/knox.tar")"
+    expect "  which verifies as knox" vrun "$(good_meta)" "$(art "$V/knox.tar")" 0 knox
+    refuse "packages.list at the run's commit names a package the repository lacks" vrun "$(good_meta "$SHA2")" "$GOOD"
+    mkdir -p "$V/full"; echo x > "$V/full/x"
+    refuse "an output folder that is not empty" env PATH="$V/bin:$PATH" GH_META="$(good_meta)" GH_ART="$GOOD" "$VER" --gh-repo o/r --run-id 5 --profile island --out "$V/full" --clone "$V/clone"
+    refuse "a run id that is not a number" env PATH="$V/bin:$PATH" GH_META="$(good_meta)" GH_ART="$GOOD" "$VER" --gh-repo o/r --run-id '5;id' --profile island --out "$V/o-x" --clone "$V/clone"
 fi
 
 echo "$FAILS failure(s)"
