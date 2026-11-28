@@ -95,7 +95,7 @@ jobs:
         run: echo "TERMUX_APP__PACKAGE_NAME=--name ${{ github.event.inputs.name }}" >> $GITHUB_ENV
       - name: Set --user-path
         if: "${{ github.event.inputs.user-path != '' }}"
-        run: echo "TERMUX_APP__PACKAGE_NAME=--user-path ${{ github.event.inputs.user-path }}" >> $GITHUB_ENV
+        run: echo "TERMUX_APP__USER_PATH=--user-path ${{ github.event.inputs.user-path }}" >> $GITHUB_ENV
       - name: Set --type
         if: "${{ github.event.inputs.type != '' }}"
         run: echo "TERMUX_APP_TYPE=--type ${{ github.event.inputs.type }}" >> $GITHUB_ENV
@@ -146,6 +146,7 @@ jobs:
           ./build-termux.sh \
                 $ADDITIONAL_PACKAGES \
                 $TERMUX_APP__PACKAGE_NAME \
+                $TERMUX_APP__USER_PATH \
                 $TERMUX_APP_TYPE \
                 $BOOTSTRAP_ARCHITECTURES \
                 $DISABLE_BOOTSTRAP_SECOND_STAGE \

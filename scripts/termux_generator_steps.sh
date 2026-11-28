@@ -42,6 +42,95 @@ check_names() {
     fi
 }
 
+# The key-only SSH server options: the key file holds plain public keys (no options, no quotes),
+# one per line, so they can be written into the bootstrap's bash.bashrc as they are.
+check_ssh_options() {
+    if [ -z "$SSH_AUTHORIZED_KEYS_FILE" ]; then
+        if [ -n "$SSH_LISTEN_ADDRESS" ] || [[ "$SSH_PORT" != "8022" ]]; then
+            echo "[!] --ssh-port and --ssh-listen apply to the key-only server: add --ssh-authorized-key."
+            exit 2
+        fi
+        return
+    fi
+    if [ ! -f "$SSH_AUTHORIZED_KEYS_FILE" ] || [ ! -r "$SSH_AUTHORIZED_KEYS_FILE" ]; then
+        echo "[!] --ssh-authorized-key: '$SSH_AUTHORIZED_KEYS_FILE' is not a readable file."
+        exit 2
+    fi
+    local key_re='^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(256|384|521)|sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-nistp256@openssh\.com) [A-Za-z0-9+/]+={0,3}( [A-Za-z0-9@._:+-]+)?$'
+    local line count=0
+    while IFS= read -r line || [ -n "$line" ]; do
+        line="${line%$'\r'}"
+        if [ -z "$line" ] || [[ "$line" == \#* ]]; then
+            continue
+        fi
+        if [[ ! "$line" =~ $key_re ]]; then
+            echo "[!] --ssh-authorized-key: every line must be a plain public key (type, base64, an optional"
+            echo "    comment of letters, digits and @._:+-); options such as from=\"...\" are not accepted."
+            exit 2
+        fi
+        count=$((count + 1))
+    done < "$SSH_AUTHORIZED_KEYS_FILE"
+    if [ "$count" -eq 0 ]; then
+        echo "[!] --ssh-authorized-key: '$SSH_AUTHORIZED_KEYS_FILE' holds no public key."
+        exit 2
+    fi
+    if [[ ! "$SSH_PORT" =~ ^[0-9]+$ ]] || [ "$SSH_PORT" -lt 1024 ] || [ "$SSH_PORT" -gt 65535 ]; then
+        echo "[!] --ssh-port must be a number from 1024 to 65535."
+        exit 2
+    fi
+    if [ -n "$SSH_LISTEN_ADDRESS" ] && [[ ! "$SSH_LISTEN_ADDRESS" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] && \
+        [[ ! "$SSH_LISTEN_ADDRESS" =~ ^[0-9A-Fa-f:]+$ ]]; then
+        echo "[!] --ssh-listen must be an IPv4 or IPv6 literal."
+        exit 2
+    fi
+}
+
+# The bash.bashrc lines of the key-only SSH server (the bootstrap carries them; they run at every
+# interactive start and from the Termux:Boot script): the boot script, the authorized keys, sshd's
+# own config file (first match wins in sshd_config, so a separate file keeps the package's default
+# out of the way) and one sshd, started only when its pid file names no live process.
+write_key_only_sshd_bashrc() {
+    local bashrc="$1"
+    local prefix="$TERMUX_APP__USER_PATH/$TERMUX_APP__PACKAGE_NAME/files/usr"
+    local listen_line=""
+    if [ -n "$SSH_LISTEN_ADDRESS" ]; then
+        listen_line="ListenAddress $SSH_LISTEN_ADDRESS"
+    fi
+    local keys
+    keys="$(grep -v -e '^[[:space:]]*$' -e '^#' "$SSH_AUTHORIZED_KEYS_FILE" | tr -d '\r')"
+    cat <<EOF >> "$bashrc"
+# termux-generator: key-only SSH server (--ssh-authorized-key)
+if [ ! -f "\$HOME/.termux/boot/start-sshd" ]; then
+    mkdir -p "\$HOME/.termux/boot"
+    echo '#!$prefix/bin/sh' > "\$HOME/.termux/boot/start-sshd"
+    echo '. $prefix/etc/bash.bashrc' >> "\$HOME/.termux/boot/start-sshd"
+    chmod +x "\$HOME/.termux/boot/start-sshd"
+fi
+mkdir -p "\$HOME/.ssh" && chmod 700 "\$HOME/.ssh"
+while IFS= read -r __tg_key; do
+    [ -n "\$__tg_key" ] || continue
+    grep -qxF -- "\$__tg_key" "\$HOME/.ssh/authorized_keys" 2>/dev/null || printf '%s\n' "\$__tg_key" >> "\$HOME/.ssh/authorized_keys"
+done <<'__TG_KEYS__'
+$keys
+__TG_KEYS__
+chmod 600 "\$HOME/.ssh/authorized_keys"
+unset __tg_key
+printf '%s\n' '# written by the bootstrap'"'"'s bash.bashrc (termux-generator --ssh-authorized-key); edits are overwritten' \
+    'Port $SSH_PORT' \
+    '$listen_line' \
+    'PasswordAuthentication no' \
+    'KbdInteractiveAuthentication no' \
+    'PubkeyAuthentication yes' \
+    'AuthorizedKeysFile .ssh/authorized_keys' \
+    'PrintMotd no' \
+    'Subsystem sftp $prefix/libexec/sftp-server' > "$prefix/etc/ssh/sshd_config.termux-generator"
+if ! { [ -f "$prefix/var/run/sshd.pid" ] && kill -0 "\$(cat "$prefix/var/run/sshd.pid")" 2>/dev/null; }; then
+    mkdir -p "$prefix/var/log"
+    sshd -f "$prefix/etc/ssh/sshd_config.termux-generator" -E "$prefix/var/log/sshd.log"
+fi
+EOF
+}
+
 clean_docker() {
     docker container kill "$TERMUX_GENERATOR_CONTAINER_NAME" 2> /dev/null || true
     docker container rm -f "$TERMUX_GENERATOR_CONTAINER_NAME" 2>/dev/null || true
@@ -80,6 +169,126 @@ download() {
         git clone --depth 1 https://github.com/termux-play-store/termux-apps.git        termux-apps-main
     fi
     git clone --depth 1 --recursive https://github.com/termux/termux-x11.git        termux-apps-main/termux-x11
+    opsbook_pin_termux_packages
+}
+
+# opsbook: OPSBOOK_TERMUX_PACKAGES_COMMIT (a full 40-hex commit) pins termux-packages, so the two instances and a
+# later rebuild are built from the same recipes; unset, the clone stays at the branch tip as upstream does.
+opsbook_pin_termux_packages() {
+    local pin="${OPSBOOK_TERMUX_PACKAGES_COMMIT:-}"
+    [ -n "$pin" ] || return 0
+    if [[ ! "$pin" =~ ^[0-9a-f]{40}$ ]]; then
+        echo "[!] OPSBOOK_TERMUX_PACKAGES_COMMIT must be a full commit id (40 lowercase hex digits)."
+        exit 2
+    fi
+    git -C termux-packages-main fetch --depth 1 origin "$pin"
+    git -C termux-packages-main checkout --quiet --detach FETCH_HEAD
+    if [ "$(git -C termux-packages-main rev-parse HEAD)" != "$pin" ]; then
+        echo "[!] termux-packages is not at the pinned commit $pin."
+        exit 2
+    fi
+}
+
+# opsbook: the instance's own package repository. OPSBOOK_REPO_URL (https, no query) and OPSBOOK_REPO_KEY (a binary
+# OpenPGP public keyring, opsbook-repo-sign.sh --export-key) come together or not at all.
+check_opsbook_repo_options() {
+    if [ -z "${OPSBOOK_REPO_URL:-}" ] && [ -z "${OPSBOOK_REPO_KEY:-}" ]; then
+        return 0
+    fi
+    if [ -z "${OPSBOOK_REPO_URL:-}" ] || [ -z "${OPSBOOK_REPO_KEY:-}" ]; then
+        echo "[!] OPSBOOK_REPO_URL and OPSBOOK_REPO_KEY come together."
+        exit 2
+    fi
+    if [[ ! "$OPSBOOK_REPO_URL" =~ ^https://[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:[0-9]{1,5})?(/[A-Za-z0-9._~-]+)*$ ]]; then
+        echo "[!] OPSBOOK_REPO_URL must be https://host[:port][/path] of letters, digits and ._~- with no trailing slash."
+        exit 2
+    fi
+    if [ ! -f "$OPSBOOK_REPO_KEY" ] || [ ! -s "$OPSBOOK_REPO_KEY" ]; then
+        echo "[!] OPSBOOK_REPO_KEY: '$OPSBOOK_REPO_KEY' is not a file with content."
+        exit 2
+    fi
+    # An armored key would be linked into trusted.gpg.d under a .gpg name, which apt reads as binary and ignores.
+    if head -c 5 "$OPSBOOK_REPO_KEY" | grep -q '^-----'; then
+        echo "[!] OPSBOOK_REPO_KEY is ASCII-armored; a binary keyring is needed (opsbook-repo-sign.sh --export-key)."
+        exit 2
+    fi
+}
+
+# opsbook: make the three recipes that decide where packages come from name the instance's own repository and
+# nothing else. Each block is appended to the recipe and wraps the step the recipe (or the default) defines, so an
+# upstream change to the step's body does not need a new patch; a recipe that lost its marker line fails here.
+#   apt             etc/apt/sources.list is the one line of our repository
+#   termux-keyring  only our key is shipped and linked into etc/apt/trusted.gpg.d (pkg rewrites sources.list without
+#                   signed-by, so every key in that folder is trusted for every source: the folder holds one key)
+#   termux-tools    pkg's mirror list is our repository alone and chosen_mirrors points at it
+opsbook_own_repo_recipes() {
+    [ -n "${OPSBOOK_REPO_URL:-}" ] || return 0
+    local packages="termux-packages-main/packages" recipe
+    for recipe in apt termux-keyring termux-tools; do
+        if [ ! -f "$packages/$recipe/build.sh" ]; then
+            echo "[!] opsbook own repo: no recipe $packages/$recipe/build.sh."
+            exit 2
+        fi
+    done
+    grep -q 'etc/apt/sources.list' "$packages/apt/build.sh" || { echo "[!] opsbook own repo: apt's recipe no longer writes etc/apt/sources.list."; exit 2; }
+    grep -q 'trusted.gpg.d' "$packages/termux-keyring/build.sh" || { echo "[!] opsbook own repo: termux-keyring's recipe no longer links into trusted.gpg.d."; exit 2; }
+    grep -q 'TERMUX_PKG_CONFFILES' "$packages/termux-tools/build.sh" || { echo "[!] opsbook own repo: termux-tools' recipe no longer sets its conffiles."; exit 2; }
+
+    install -m 0644 "$OPSBOOK_REPO_KEY" "$packages/termux-keyring/opsbook-profile-repo.gpg"
+
+    cat <<EOF >> "$packages/apt/build.sh"
+
+# opsbook: own repository (OPSBOOK_REPO_URL)
+eval "opsbook_orig_\$(declare -f termux_step_post_make_install)"
+termux_step_post_make_install() {
+	opsbook_orig_termux_step_post_make_install
+	{
+		echo "# This instance's own package repository (termux-generator, opsbook); upstream Termux packages are"
+		echo "# built for another prefix and do not run here."
+		echo "deb $OPSBOOK_REPO_URL stable main"
+	} > "\$TERMUX_PREFIX/etc/apt/sources.list"
+}
+EOF
+
+    cat <<'EOF' >> "$packages/termux-keyring/build.sh"
+
+# opsbook: own repository (OPSBOOK_REPO_KEY) - the one key this instance trusts
+eval "opsbook_orig_$(declare -f termux_step_make_install)"
+termux_step_make_install() {
+	opsbook_orig_termux_step_make_install
+	local share="$TERMUX_PREFIX/share/termux-keyring" trusted="$TERMUX_PREFIX/etc/apt/trusted.gpg.d"
+	rm -rf "$share" "$TERMUX_PREFIX/share/pacman/keyrings"
+	mkdir -p "$share" "$trusted"
+	find "$trusted" -mindepth 1 -maxdepth 1 \( -type l -o -type f \) -delete
+	install -Dm600 "$TERMUX_PKG_BUILDER_DIR/opsbook-profile-repo.gpg" "$share/opsbook-profile-repo.gpg"
+	ln -sf "$share/opsbook-profile-repo.gpg" "$trusted/opsbook-profile-repo.gpg"
+}
+EOF
+
+    cat <<EOF >> "$packages/termux-tools/build.sh"
+
+# opsbook: own repository (OPSBOOK_REPO_URL) - pkg's one mirror
+eval "opsbook_orig_\$(declare -f termux_step_post_make_install)"
+termux_step_post_make_install() {
+	opsbook_orig_termux_step_post_make_install
+	local etc="\$TERMUX_PREFIX/etc/termux" f kept=""
+	rm -rf "\$etc/mirrors" "\$etc/chosen_mirrors"
+	mkdir -p "\$etc/mirrors"
+	{
+		echo "# This instance's own package repository (termux-generator, opsbook)"
+		echo "WEIGHT=1"
+		echo 'MAIN="$OPSBOOK_REPO_URL"'
+	} > "\$etc/mirrors/default"
+	ln -s mirrors/default "\$etc/chosen_mirrors"
+	# the conffiles list named every upstream mirror file: keep what is still there
+	for f in \$TERMUX_PKG_CONFFILES; do
+		if [ -e "\$TERMUX_PREFIX/\$f" ] || { [[ "\$f" == /* ]] && [ -e "\$f" ]; }; then
+			kept+="\$f"\$'\n'
+		fi
+	done
+	TERMUX_PKG_CONFFILES="\$kept"
+}
+EOF
 }
 
 install_plugin() {
@@ -105,11 +314,23 @@ patch_bootstraps() {
 
 	echo "TERMUX_APP__USER_PATH=$TERMUX_APP__USER_PATH" >> termux-packages-main/scripts/properties.sh
 
+    # opsbook: sources an origin will not serve reliably, kept locally by their upstream file name; termux_download
+    # (opsbook-download-checksum-retry.patch) takes one only when the recipe's sha256 matches. Copied after both
+    # renames so their sed never touches a cached file; regular files only (a subfolder is ignored).
+    if [ -d opsbook/source-cache ]; then
+        mkdir -p termux-packages-main/opsbook-source-cache
+        find opsbook/source-cache -maxdepth 1 -type f -exec cp -p {} termux-packages-main/opsbook-source-cache/ \;
+    fi
+
+    opsbook_own_repo_recipes
+
     portable_sed_i -e "s|termux-package-builder|$TERMUX_GENERATOR_CONTAINER_NAME|g" termux-packages-main/scripts/run-docker.sh
 
     local bashrc="termux-packages-main/packages/bash/etc-bash.bashrc"
 
-    if [[ -n "$ENABLE_SSH_SERVER" ]]; then
+    if [[ -n "$SSH_AUTHORIZED_KEYS_FILE" ]]; then
+        write_key_only_sshd_bashrc "$bashrc"
+    elif [[ -n "$ENABLE_SSH_SERVER" ]]; then
         cat <<- EOF >> "$bashrc"
             if [ ! -f "\$HOME/.termux/boot/start-sshd" ]; then
                 mkdir -p "\$HOME/.termux/boot"

@@ -1,0 +1,15 @@
+--- a/packages/libxslt/build.sh
++++ b/packages/libxslt/build.sh
+@@ -4,8 +4,10 @@
+ TERMUX_PKG_MAINTAINER="@termux"
+ TERMUX_PKG_VERSION="1.1.45"
+ TERMUX_PKG_REVISION=1
+-TERMUX_PKG_SRCURL="https://gitlab.gnome.org/GNOME/libxslt/-/archive/v${TERMUX_PKG_VERSION}/libxslt-v${TERMUX_PKG_VERSION}.tar.gz"
+-TERMUX_PKG_SHA256=4298285dfe7220ddfc1908e97b0cf3a67134e6d2d0f1af17c38220eba57477ab
++TERMUX_PKG_SRCURL="https://download.gnome.org/sources/libxslt/${TERMUX_PKG_VERSION%.*}/libxslt-${TERMUX_PKG_VERSION}.tar.xz"
++TERMUX_PKG_SHA256=9acfe68419c4d06a45c550321b3212762d92f41465062ca4ea19e632ee5d216e
++# the release tarball ships configure as well as CMakeLists.txt; the recipe passes CMake flags
++TERMUX_PKG_FORCE_CMAKE=true
+ TERMUX_PKG_DEPENDS="libgcrypt, libgpg-error, libxml2, libandroid-glob"
+ TERMUX_PKG_AUTO_UPDATE=true
+ TERMUX_PKG_BREAKS="libxslt-dev"

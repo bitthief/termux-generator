@@ -1,0 +1,23 @@
+# opsbook/local.conf - one installation's values for opsbook-build.sh (copy this file to opsbook/local.conf, which
+# is gitignored, and edit). KEY=value, no quotes or spaces; '#' starts a comment. A flag on the command line beats
+# the file. Paths are absolute or start with ~/. Unknown keys stop the build.
+
+# the public key(s) the profiles' sshd accepts (required, here or as --authorized-key)
+AUTHORIZED_KEY=~/.ssh/profiles.pub
+
+# the Android user ids of the two profiles (required): `adb shell pm list users` lists them
+ISLAND_USER=11
+KNOX_USER=12
+
+# the sshd port in each profile (required; not 8022, the primary Termux's), reached through adb forward
+ISLAND_PORT=8122
+KNOX_PORT=8123
+
+# optional: the package names (defaults termux.island and termux.knox) and the listen address (default 127.0.0.1)
+#ISLAND_NAME=termux.island
+#KNOX_NAME=termux.knox
+#LISTEN=127.0.0.1
+
+# optional: the profiles' own package repositories (with REPO_KEY; see opsbook/README.md)
+#REPO_URL_BASE=https://pkg.example.org
+#REPO_KEY=~/termux-repo/repo-key.gpg

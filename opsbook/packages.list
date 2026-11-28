@@ -1,0 +1,33 @@
+# The packages each profile's repository carries beyond the bootstrap (opsbook-build.sh --packages): what the
+# profiles install with `pkg` (here: the base package list of the owner's dotfiles), by termux-packages' folder
+# names. Keep it in step with whatever installs into the profiles - a name asked for that this repository lacks
+# fails that install. curl, less and unzip are in the bootstrap (its debs are in the repository too).
+# termux-api is left out: the builds have no Termux:API app (--disable-api).
+#
+# Each is built from source for the profile's prefix, with its dependencies; the Rust and Go ones take long.
+zsh
+git
+openssh
+wget
+which
+tmux
+neovim
+jq
+perl
+fzf
+direnv
+android-tools
+# Go
+chezmoi
+age
+gitleaks
+croc
+# Rust
+starship
+atuin
+zoxide
+bat
+lsd
+ripgrep
+fd
+magic-wormhole-rs

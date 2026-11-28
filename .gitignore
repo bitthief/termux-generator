@@ -31,3 +31,11 @@ gradle-app.setting
 
 # plugin specific
 plugins/gradle-project/bin
+
+# opsbook-build.sh output (APKs and logs stay local; nothing is published)
+opsbook-out/
+
+# opsbook source cache (local, each file gated by its recipe sha256)
+opsbook/source-cache/
+# one installation's values (opsbook/local.conf.example shows them)
+opsbook/local.conf

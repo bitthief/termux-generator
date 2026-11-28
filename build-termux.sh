@@ -1,7 +1,8 @@
 #!/bin/bash
 set -e -u -o pipefail
 # Wechsel zum Verzeichnis, in dem das Skript liegt
-
+# (a relative --ssh-authorized-key path is taken from the directory the script was started in)
+TERMUX_GENERATOR_CALLER_PWD="$PWD"
 cd "$(realpath "$(dirname "$0")")"
 
 TERMUX_GENERATOR_HOME="$(pwd)"
@@ -15,6 +16,9 @@ BOOTSTRAP_ARCHITECTURES=""
 DISABLE_BOOTSTRAP_SECOND_STAGE=""
 ENABLE_SSH_SERVER=""
 DEFAULT_PASSWORD="changeme"
+SSH_AUTHORIZED_KEYS_FILE=""
+SSH_PORT="8022"
+SSH_LISTEN_ADDRESS=""
 DISABLE_BOOTSTRAP=""
 DISABLE_TERMINAL=""
 DISABLE_TASKER=""
@@ -60,6 +64,12 @@ show_usage() {
     echo "                                  Termux and its SSH server both launch automatically at device unlock,"
     echo "                                  install Termux:Boot also and launch it at least once, using"
     echo "                                  'adb [-s ID] shell am start -n [APP_NAME].boot/.BootActivity'!"
+    echo " --ssh-authorized-key FILE        Key-only SSH server (implies --enable-ssh-server): the public keys in FILE"
+    echo "                                  are installed into ~/.ssh/authorized_keys at first start, no password is set"
+    echo "                                  and sshd runs from its own config with password authentication off."
+    echo " --ssh-port PORT                  Port of the key-only SSH server (1024-65535, default 8022)."
+    echo " --ssh-listen ADDRESS             Listen address of the key-only SSH server (an IP literal, e.g. 127.0.0.1;"
+    echo "                                  default: every address)."
     echo " --disable-bootstrap              Disable building the bootstrap(s)."
     echo " --disable-terminal               Disable building the Terminal app."
     echo " --disable-tasker                 Disable building the Tasker addon app."
@@ -165,6 +175,40 @@ while (($# > 0)); do
         --enable-ssh-server)
             ENABLE_SSH_SERVER=1
             ;;
+        --ssh-authorized-key)
+            if [ $# -gt 1 ] && [ -n "$2" ] && [[ $2 != -* ]]; then
+                SSH_AUTHORIZED_KEYS_FILE="$2"
+                if [[ "$SSH_AUTHORIZED_KEYS_FILE" != /* ]]; then
+                    SSH_AUTHORIZED_KEYS_FILE="$TERMUX_GENERATOR_CALLER_PWD/$SSH_AUTHORIZED_KEYS_FILE"
+                fi
+                ENABLE_SSH_SERVER=1
+                shift 1
+            else
+                echo "[!] Option '--ssh-authorized-key' requires an argument."
+                show_usage
+                exit 1
+            fi
+            ;;
+        --ssh-port)
+            if [ $# -gt 1 ] && [ -n "$2" ] && [[ $2 != -* ]]; then
+                SSH_PORT="$2"
+                shift 1
+            else
+                echo "[!] Option '--ssh-port' requires an argument."
+                show_usage
+                exit 1
+            fi
+            ;;
+        --ssh-listen)
+            if [ $# -gt 1 ] && [ -n "$2" ] && [[ $2 != -* ]]; then
+                SSH_LISTEN_ADDRESS="$2"
+                shift 1
+            else
+                echo "[!] Option '--ssh-listen' requires an argument."
+                show_usage
+                exit 1
+            fi
+            ;;
         --disable-bootstrap)
             DISABLE_BOOTSTRAP=1
             ;;
@@ -209,6 +253,8 @@ TERMUX_GENERATOR_CONTAINER_NAME="$TERMUX_APP__PACKAGE_NAME-$TERMUX_APP_TYPE-pack
 if [ -z "${DO_NOT_CLEAN}" ]; then
     # Validierung und Ausführung
     check_names
+    check_ssh_options
+    check_opsbook_repo_options
     clean_docker
     clean_artifacts
     download

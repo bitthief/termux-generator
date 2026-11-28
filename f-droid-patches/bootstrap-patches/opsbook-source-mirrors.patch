@@ -1,0 +1,44 @@
+--- a/packages/apr-util/build.sh
++++ b/packages/apr-util/build.sh
+@@ -3,7 +3,7 @@
+ TERMUX_PKG_LICENSE="Apache-2.0"
+ TERMUX_PKG_MAINTAINER="@termux"
+ TERMUX_PKG_VERSION="1.6.5"
+-TERMUX_PKG_SRCURL="https://downloads.apache.org/apr/apr-util-${TERMUX_PKG_VERSION}.tar.gz"
++TERMUX_PKG_SRCURL="https://archive.apache.org/dist/apr/apr-util-${TERMUX_PKG_VERSION}.tar.gz"
+ TERMUX_PKG_SHA256=f43a1c8c79eef497a022ec6c99dddbdf57e42001da6ccbfae259631ed5aa2805
+ TERMUX_PKG_DEPENDS="apr, libcrypt, libexpat, libiconv, libuuid"
+ TERMUX_PKG_BREAKS="apr-util-dev"
+--- a/packages/attr/build.sh
++++ b/packages/attr/build.sh
+@@ -3,7 +3,7 @@
+ TERMUX_PKG_LICENSE="GPL-2.0"
+ TERMUX_PKG_MAINTAINER="@termux"
+ TERMUX_PKG_VERSION="2.6.0"
+-TERMUX_PKG_SRCURL="http://download.savannah.gnu.org/releases/attr/attr-${TERMUX_PKG_VERSION}.tar.gz"
++TERMUX_PKG_SRCURL="https://mirror.csclub.uwaterloo.ca/nongnu/attr/attr-${TERMUX_PKG_VERSION}.tar.gz"
+ TERMUX_PKG_SHA256=d42fa374513180bb48cb11a46696f488240e5124ff1e6ad88b0abff706985612
+ TERMUX_PKG_AUTO_UPDATE=true
+ TERMUX_PKG_BREAKS="attr-dev"
+--- a/packages/libacl/build.sh
++++ b/packages/libacl/build.sh
+@@ -3,7 +3,7 @@
+ TERMUX_PKG_LICENSE="LGPL-2.1, GPL-2.0"
+ TERMUX_PKG_MAINTAINER="@termux"
+ TERMUX_PKG_VERSION="2.4.0"
+-TERMUX_PKG_SRCURL=https://download.savannah.gnu.org/releases/acl/acl-${TERMUX_PKG_VERSION}.tar.gz
++TERMUX_PKG_SRCURL=https://mirror.csclub.uwaterloo.ca/nongnu/acl/acl-${TERMUX_PKG_VERSION}.tar.gz
+ TERMUX_PKG_SHA256=73c853c3d44e1f693e5a96a986f1bd19d3d0dac2c7d453e796177774bc4e5f6a
+ TERMUX_PKG_AUTO_UPDATE=true
+ TERMUX_PKG_DEPENDS="attr"
+--- a/packages/openssh/build.sh
++++ b/packages/openssh/build.sh
+@@ -3,7 +3,7 @@
+ TERMUX_PKG_LICENSE="BSD"
+ TERMUX_PKG_MAINTAINER="Joshua Kahn <tom@termux.dev>"
+ TERMUX_PKG_VERSION="10.6p2"
+-TERMUX_PKG_SRCURL="https://ftp.openbsd.org/pub/OpenBSD/OpenSSH/portable/openssh-${TERMUX_PKG_VERSION}.tar.gz"
++TERMUX_PKG_SRCURL="https://cdn.openbsd.org/pub/OpenBSD/OpenSSH/portable/openssh-${TERMUX_PKG_VERSION}.tar.gz"
+ TERMUX_PKG_SHA256=9ae44872090cf2f06b3cf9ff147e7f16f309671340763ed2f99248398ae29d5b
+ TERMUX_PKG_DEPENDS="krb5, ldns, libandroid-support, libedit, openssh-sftp-server, openssl, termux-auth, zlib"
+ TERMUX_PKG_SUGGESTS="termux-services"

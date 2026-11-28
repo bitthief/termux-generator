@@ -1,0 +1,98 @@
+diff --git a/scripts/build/termux_download.sh b/scripts/build/termux_download.sh
+index b3205cd..26549af 100755
+--- a/scripts/build/termux_download.sh
++++ b/scripts/build/termux_download.sh
+@@ -51,38 +51,64 @@ termux_download() {
+ 		CURL_OPTIONS+=(--no-progress-meter) # Don't print out transfer statistics
+ 	fi
+ 
+-	echo "Downloading ${URL}"
+-	if ! curl "${CURL_OPTIONS[@]}" --output "$TMPFILE" "$URL"; then
+-		local error=1
+-		local retry=2
+-		local delay=60
+-		local try
+-		for (( try=1; try <= retry; try++ )); do
+-			echo "Retrying #${try} download ${URL} in ${delay}"
+-			sleep "${delay}"
+-			if curl "${CURL_OPTIONS[@]}" --output "$TMPFILE" "$URL"; then
+-				error=0
+-				break
+-			fi
+-		done
+-		if [[ "${error}" != 0 ]]; then
+-			echo "Failed to download $URL" 1>&2
+-			return 1
++	# opsbook: a local source cache (opsbook/source-cache in the generator, copied next to this tree as
++	# opsbook-source-cache) answers first, by the URL's file name; the recipe's checksum gates the copy like a download.
++	local CACHED="${TERMUX_SCRIPTDIR-}/opsbook-source-cache/${URL##*/}"
++	if [[ -n "${TERMUX_SCRIPTDIR-}" ]] && [[ -f "$CACHED" ]] && [[ -n "$CHECKSUM" ]] && [[ "$CHECKSUM" != "SKIP_CHECKSUM" ]]; then
++		cp "$CACHED" "$TMPFILE"
++		if [[ "$(sha256sum "$TMPFILE" | cut -d' ' -f1)" == "$CHECKSUM" ]]; then
++			echo "Using ${URL##*/} from the opsbook source cache (checksum matches)"
++			mv "$TMPFILE" "$DESTINATION"
++			return 0
+ 		fi
++		echo "opsbook source cache: ${URL##*/} does not match the recipe's checksum, downloading" 1>&2
+ 	fi
+ 
+-	local ACTUAL_CHECKSUM
+-	ACTUAL_CHECKSUM=$(sha256sum "$TMPFILE" | cut -d' ' -f1)
+-	if [[ -z "$CHECKSUM" ]]; then
+-		printf "WARNING: No checksum check for %s:\nActual: %s\n" \
+-			"$URL" "$ACTUAL_CHECKSUM"
+-	elif [[ "$CHECKSUM" == "SKIP_CHECKSUM" ]]; then
+-		:
+-	elif [[ "$CHECKSUM" != "$ACTUAL_CHECKSUM" ]]; then
+-		printf "Wrong checksum for %s\nExpected: %s\nActual:   %s\n" \
+-			"$URL" "$CHECKSUM" "$ACTUAL_CHECKSUM" 1>&2
+-		return 1
+-	fi
++	# opsbook: a download that ends early arrives as a clean HTTP 200 with a short body; retry the
++	# whole download when the checksum does not match, the checksum still the only gate. A curl
++	# failure still returns at once (upstream's own two retries above it), so an origin that
++	# refuses outright needs the source cache.
++	local attempt
++	for (( attempt=1; attempt <= 5; attempt++ )); do
++		echo "Downloading ${URL}"
++		if ! curl "${CURL_OPTIONS[@]}" --output "$TMPFILE" "$URL"; then
++			local error=1
++			local retry=2
++			local delay=60
++			local try
++			for (( try=1; try <= retry; try++ )); do
++				echo "Retrying #${try} download ${URL} in ${delay}"
++				sleep "${delay}"
++				if curl "${CURL_OPTIONS[@]}" --output "$TMPFILE" "$URL"; then
++					error=0
++					break
++				fi
++			done
++			if [[ "${error}" != 0 ]]; then
++				echo "Failed to download $URL" 1>&2
++				return 1
++			fi
++		fi
++
++		local ACTUAL_CHECKSUM
++		ACTUAL_CHECKSUM=$(sha256sum "$TMPFILE" | cut -d' ' -f1)
++		if [[ -z "$CHECKSUM" ]]; then
++			printf "WARNING: No checksum check for %s:\nActual: %s\n" \
++				"$URL" "$ACTUAL_CHECKSUM"
++		elif [[ "$CHECKSUM" == "SKIP_CHECKSUM" ]]; then
++			:
++		elif [[ "$CHECKSUM" != "$ACTUAL_CHECKSUM" ]]; then
++			printf "Wrong checksum for %s (attempt %d of 5)\nExpected: %s\nActual:   %s\n" \
++				"$URL" "$attempt" "$CHECKSUM" "$ACTUAL_CHECKSUM" 1>&2
++			if (( attempt < 5 )); then
++				sleep 30
++				continue
++			fi
++			rm -f "$TMPFILE"
++			return 1
++		fi
++		break
++	done
+ 	mv "$TMPFILE" "$DESTINATION"
+ 	return 0
+ }

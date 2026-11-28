@@ -1,0 +1,48 @@
+--- a/packages/termux-tools/build.sh
++++ b/packages/termux-tools/build.sh
+@@ -22,6 +22,37 @@
+ # Optional packages that are distributed as part of bootstrap archives.
+ TERMUX_PKG_RECOMMENDS="ed, dos2unix, inetutils, net-tools, patch, unzip"
+ 
++# opsbook: the tools' intents go to the calling user. Upstream's scripts take TERMUX__USER_ID from the app and fall back to 0;
++# this build's app does not export it, so in a work or Knox profile (user 10, 150) `am broadcast --user 0` from termux-setup-storage
++# asks for another user's intent sender and throws (SecurityException, INTERACT_ACROSS_USERS). The fallback becomes the caller's
++# own user, uid / 100000 (0 for the main profile, as before). Exactly OPSBOOK_CALLING_USER_SCRIPTS scripts carry the line; another
++# count stops the build (an upstream bump moved it: read scripts/*.in for TERMUX__USER_ID).
++OPSBOOK_CALLING_USER_SCRIPTS=7
++opsbook_calling_user_default() {
++	local _dir="$1" _old _new _f _n=0
++	IFS= read -r _old <<'OPSBOOK_OLD'
++case "${TERMUX__USER_ID:-}" in ''|*[!0-9]*|0[0-9]*) TERMUX__USER_ID=0;; esac
++OPSBOOK_OLD
++	IFS= read -r _new <<'OPSBOOK_NEW'
++case "${TERMUX__USER_ID:-}" in ''|*[!0-9]*|0[0-9]*) TERMUX__USER_ID="$(id -u 2>/dev/null)"; case "$TERMUX__USER_ID" in ''|*[!0-9]*) TERMUX__USER_ID=0;; *) TERMUX__USER_ID=$((TERMUX__USER_ID / 100000));; esac;; esac
++OPSBOOK_NEW
++	for _f in "$_dir"/*.in; do
++		[ -f "$_f" ] || continue
++		grep -qxF -- "$_old" "$_f" || continue
++		OPSBOOK_OLD="$_old" OPSBOOK_NEW="$_new" awk '$0 == ENVIRON["OPSBOOK_OLD"] { print ENVIRON["OPSBOOK_NEW"]; next } { print }' "$_f" > "$_f.opsbook" || return 1
++		cat "$_f.opsbook" > "$_f" && rm -f "$_f.opsbook" || return 1
++		_n=$((_n + 1))
++	done
++	if [ "$_n" != "$OPSBOOK_CALLING_USER_SCRIPTS" ]; then
++		echo "opsbook: the calling-user fallback was expected in $OPSBOOK_CALLING_USER_SCRIPTS termux-tools scripts, found in $_n" >&2
++		return 1
++	fi
++	if grep -lF 'TERMUX__USER_ID=0;; esac' "$_dir"/*.in | xargs -r grep -LF 'TERMUX__USER_ID / 100000' | grep -q .; then
++		echo "opsbook: a termux-tools script still falls back to user 0 alone" >&2
++		return 1
++	fi
++}
++
+ termux_step_pre_configure() {
+ 	. "$TERMUX_SCRIPTDIR/scripts/termux_generator_utils.sh"
+    replace_termux_name "$TERMUX_PKG_SRCDIR" "$TERMUX_APP__PACKAGE_NAME"
+@@ -33,6 +64,7 @@
+ https://termux.dev/en/donate.html
+ https://opencollective.com/termux
+ =================================" > motds/motd
++	opsbook_calling_user_default "$TERMUX_PKG_SRCDIR/scripts" || termux_error_exit "opsbook: termux-tools calling-user fallback not applied"
+ 	autoreconf -vfi
+ }
+ 

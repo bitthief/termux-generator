@@ -1,0 +1,93 @@
+# opsbook: a BUILD CHECK of one profile's Termux and its package repository on a GitHub runner (opsbook/README.md,
+# "The profiles' own package repository"). NOT RUN YET - written from the local build.
+#
+# Its output is never signed and never published. Only what the signing machine builds itself is signed and published:
+# a runner, an action or a builder image we do not hold could put anything into the debs and the
+# bootstrap, and a hash list written by the same job proves nothing about them. opsbook-repo-sign.sh refuses a
+# repository without a REPO-BUILT record of the signing machine's own build, so this artifact cannot be signed by
+# mistake. What the run is good for: it says whether the fork still builds, and its logs and file lists can be
+# compared with the local build's.
+#
+# The inputs are public (the PUBLIC ssh key the sshd accepts in the repository variable OPSBOOK_AUTHORIZED_KEY, the
+# repository key's PUBLIC half committed as opsbook/repo-key.gpg, the URL base in the variable
+# OPSBOOK_REPO_URL_BASE, the profiles' Android user ids and sshd ports in OPSBOOK_ISLAND_USER, OPSBOOK_KNOX_USER,
+# OPSBOOK_ISLAND_PORT and OPSBOOK_KNOX_PORT). No secret is read. Repository variables are not masked: the build's
+# log and its artifact show them (each package has its user path compiled in). Both actions are pinned by commit (checkout v4.3.1, upload-artifact
+# v4.6.2); a newer one is a reviewed change of these two lines.
+name: opsbook profile build check
+
+on:
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: "The profile to build."
+        required: true
+        type: choice
+        options: [island, knox]
+      termux-packages-commit:
+        description: "Pin termux-packages to this full commit id (empty: the branch tip). Use one value for both profiles."
+        required: false
+      packages:
+        description: "Build opsbook/packages.list after the bootstrap (long: the job may reach the runner's 6 hour limit)."
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    env:
+      OPSBOOK_AUTHORIZED_KEY: ${{ vars.OPSBOOK_AUTHORIZED_KEY }}
+      OPSBOOK_REPO_URL_BASE: ${{ vars.OPSBOOK_REPO_URL_BASE }}
+      OPSBOOK_ISLAND_USER: ${{ vars.OPSBOOK_ISLAND_USER }}
+      OPSBOOK_KNOX_USER: ${{ vars.OPSBOOK_KNOX_USER }}
+      OPSBOOK_ISLAND_PORT: ${{ vars.OPSBOOK_ISLAND_PORT }}
+      OPSBOOK_KNOX_PORT: ${{ vars.OPSBOOK_KNOX_PORT }}
+      PROFILE: ${{ inputs.profile }}
+      PIN: ${{ inputs.termux-packages-commit }}
+      WITH_PACKAGES: ${{ inputs.packages }}
+    steps:
+      - name: Clone repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - name: Inputs
+        run: |
+          test -n "$OPSBOOK_AUTHORIZED_KEY" || { echo "the repository variable OPSBOOK_AUTHORIZED_KEY is empty"; exit 1; }
+          for v in OPSBOOK_REPO_URL_BASE OPSBOOK_ISLAND_USER OPSBOOK_KNOX_USER OPSBOOK_ISLAND_PORT OPSBOOK_KNOX_PORT; do
+            test -n "${!v}" || { echo "the repository variable $v is empty"; exit 1; }
+          done
+          test -s opsbook/repo-key.gpg || { echo "opsbook/repo-key.gpg (the repository key's public half) is not committed"; exit 1; }
+          printf '%s\n' "$OPSBOOK_AUTHORIZED_KEY" > "$RUNNER_TEMP/authorized.pub"
+      - name: Tests
+        run: |
+          bash opsbook/test-key-only-sshd.sh
+          bash opsbook/test-calling-user.sh
+          bash opsbook/test-own-repo.sh
+      - name: Build
+        run: |
+          args=(--authorized-key "$RUNNER_TEMP/authorized.pub" --only "$PROFILE" --out "$GITHUB_WORKSPACE/opsbook-out/ci"
+                --min-free-gib 10 --repo-url-base "$OPSBOOK_REPO_URL_BASE" --repo-key "$GITHUB_WORKSPACE/opsbook/repo-key.gpg"
+                --island-user "$OPSBOOK_ISLAND_USER" --knox-user "$OPSBOOK_KNOX_USER"
+                --island-port "$OPSBOOK_ISLAND_PORT" --knox-port "$OPSBOOK_KNOX_PORT")
+          if [ -n "$PIN" ]; then args+=(--termux-packages-commit "$PIN"); fi
+          if [ "$WITH_PACKAGES" = "true" ]; then args+=(--packages opsbook/packages.list --packages-min-free-gib 4); fi
+          opsbook/opsbook-build.sh "${args[@]}"
+      - name: Sums
+        if: always()
+        run: |
+          cd opsbook-out/ci 2>/dev/null || exit 0
+          find . -type f ! -name ARTIFACT-SHA256SUMS ! -path './*/bootstrap/*' | LC_ALL=C sort | xargs -d '\n' sha256sum > ARTIFACT-SHA256SUMS
+      - name: Upload
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: opsbook-${{ inputs.profile }}-build-check-never-signed
+          path: |
+            opsbook-out/ci
+            !opsbook-out/ci/*/bootstrap
+          retention-days: 7
