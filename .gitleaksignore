@@ -1,0 +1,3 @@
+# opsbook-repo-sign.sh's empty initialisation KEY="" (a variable holding a key fingerprint later), matched by the
+# generic-api-key rule; no value. Fingerprint of the commit that added it to this history.
+82fae948b87c4d1308ada0e48575032684ab21e2:opsbook/opsbook-repo-sign.sh:generic-api-key:28
