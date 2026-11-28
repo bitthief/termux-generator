@@ -2,8 +2,12 @@
 # opsbook-repo-verify.sh - take one profile's repository from a run of the build workflow on GitHub and check it
 # before anything signs it; on success write REPO-VERIFIED beside it, the record opsbook-repo-sign.sh asks for.
 #
-#   opsbook/opsbook-repo-verify.sh --gh-repo OWNER/NAME --run-id ID --profile island|knox --out DIR \
-#       [--instance NAME] [--clone DIR] [--remote NAME]
+#   opsbook/opsbook-repo-verify.sh --run-id ID --profile island|knox --out DIR \
+#       [--gh-repo bitthief/termux-generator] [--instance NAME] [--clone DIR] [--remote NAME]
+#
+# The repository is pinned in this file (GH_REPO_PIN, and the same line in opsbook-repo-sign.sh): the repository is
+# public, and a fork running the same workflow at a commit of our main would pass every other check under its own
+# name - --gh-repo is accepted only when it names the pin.
 #
 # The checks, each one a refusal with its reason (nothing is signed by this script):
 #  1. The run, read from GitHub's API by its id (not from the artifact): its workflow file is
@@ -28,7 +32,8 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 WORKFLOW=".github/workflows/opsbook-build.yml"
-GH_REPO=""; RUN_ID=""; PROFILE=""; OUT=""; INSTANCE=""; CLONE="$(cd "$HERE/.." && pwd)"; REMOTE="origin"
+GH_REPO_PIN="bitthief/termux-generator"
+GH_REPO="$GH_REPO_PIN"; RUN_ID=""; PROFILE=""; OUT=""; INSTANCE=""; CLONE="$(cd "$HERE/.." && pwd)"; REMOTE="origin"
 
 die() { echo "[!] $*" >&2; exit 2; }
 need_arg() { [ $# -gt 1 ] && [ -n "$2" ] && [[ $2 != -* ]] || die "option '$1' requires an argument"; }
@@ -41,13 +46,13 @@ while [ $# -gt 0 ]; do
         --instance) need_arg "$@"; INSTANCE="$2"; shift ;;
         --clone) need_arg "$@"; CLONE="$2"; shift ;;
         --remote) need_arg "$@"; REMOTE="$2"; shift ;;
-        -h|--help) sed -n '2,27p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '2,31p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) die "unknown option '$1'" ;;
     esac
     shift
 done
 
-[[ "$GH_REPO" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$ ]] || die "--gh-repo takes OWNER/NAME"
+[ "$GH_REPO" = "$GH_REPO_PIN" ] || die "--gh-repo '$GH_REPO': only $GH_REPO_PIN is verified (a fork's run is never signed)"
 [[ "$RUN_ID" =~ ^[0-9]{1,20}$ ]] || die "--run-id takes the run's number"
 case "$PROFILE" in island|knox) ;; *) die "--profile takes island or knox" ;; esac
 [ -n "$INSTANCE" ] || INSTANCE="termux.$PROFILE"

@@ -28,6 +28,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 GNUPGHOME_DIR=""
 KEY=""
 MIN_VALID_DAYS=60
+GH_REPO_PIN="bitthief/termux-generator"   # the same line as in opsbook-repo-verify.sh
 EXPORT=""
 REPOS=()
 
@@ -90,6 +91,7 @@ for repo in "${REPOS[@]}"; do
     [ -f "$rec" ] && [ ! -L "$rec" ] || die "--repo '$repo': no REPO-VERIFIED beside it - only a repository opsbook-repo-verify.sh checked here is signed (a REPO-BUILT local build is not)"
     [ "$(rec_field "$rec" checks)" = passed ] || die "--repo '$repo': REPO-VERIFIED does not say 'checks: passed'"
     [ "$(rec_field "$rec" verified_on)" = "$(hostname)" ] || die "--repo '$repo': verified on '$(rec_field "$rec" verified_on)', this is '$(hostname)' - another machine's record is never signed"
+    [ "$(rec_field "$rec" gh_repo)" = "$GH_REPO_PIN" ] || die "--repo '$repo': REPO-VERIFIED names repository '$(rec_field "$rec" gh_repo)', not $GH_REPO_PIN"
     [[ "$(rec_field "$rec" run_id)" =~ ^[0-9]+$ ]] && [[ "$(rec_field "$rec" head_sha)" =~ ^[0-9a-f]{40}$ ]] \
         || die "--repo '$repo': REPO-VERIFIED names no run id and commit"
     [ "$(rec_field "$rec" release_sha256)" = "$(sha256sum "$repo/dists/stable/Release" | cut -d' ' -f1)" ] \

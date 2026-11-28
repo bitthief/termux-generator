@@ -101,13 +101,14 @@ opsbook/opsbook-build.sh --repo-url-base https://<host> --repo-key opsbook/repo-
   `verify` refuses a Date more than ten minutes ahead and a Valid-Until more than 90 days and a day ahead, so
   neither a wrong clock nor a hand-edited Release gets a signature that outlives the decided window.
 - **Only what the signing machine verified is signed and published.** The sign script wants `REPO-VERIFIED` beside the
-  repository, written by `opsbook/opsbook-repo-verify.sh --gh-repo OWNER/NAME --run-id ID --profile island|knox --out DIR`
+  repository, written by `opsbook/opsbook-repo-verify.sh --run-id ID --profile island|knox --out DIR` (the repository pinned in the script, a fork refused)
   after it checked a run of `.github/workflows/opsbook-build.yml` on GitHub: the run read from the API by its id (our
   workflow, event schedule/workflow_dispatch/push, branch main, our repository and not a fork, success), its commit on
   the hub's main, the artifact `opsbook-<profile>-repo` (one `repo.tar`) attested by that workflow at that commit
   (`gh attestation verify`, self-hosted runners denied), and the repository inside (files and folders under `repo/`
   only, `opsbook-repo.py verify`, the profile's Codename and Label, every name of `packages.list` at that commit
-  present). A local build's `REPO-BUILT` alone is no longer signed. After the two signatures the Release is compared
+  present). A local build's `REPO-BUILT` alone is no longer signed - nor re-signed: a repository published
+  before this change carries only `REPO-BUILT` and is replaced by a verified build before its Valid-Until. After the two signatures the Release is compared
   with the record once more; a Release that changed meanwhile loses both signatures. That record is a guard against
   signing the wrong folder, not a proof against someone who can write to this account; the attestation trusts
   GitHub's runner image, the pinned actions and the builder image.

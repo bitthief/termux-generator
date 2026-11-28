@@ -262,7 +262,7 @@ else
           echo "release_sha256: $(sha256sum "$1/dists/stable/Release" | cut -d' ' -f1)"; } > "$1/../REPO-BUILT"
     }
     mkverified() { # mkverified <repo> [host] [checks] [run id]: the record opsbook-repo-verify.sh leaves beside a repository
-        { echo "checks: ${3:-passed}"; echo "verified_on: ${2:-$(hostname)}"; echo "instance: termux.island"; echo "run_id: ${4-7}"
+        { echo "checks: ${3:-passed}"; echo "verified_on: ${2:-$(hostname)}"; echo "instance: termux.island"; echo "run_id: ${4-7}"; echo "gh_repo: ${5:-bitthief/termux-generator}"
           echo "head_sha: 0123456789abcdef0123456789abcdef01234567"
           echo "release_sha256: $(sha256sum "$1/dists/stable/Release" | cut -d' ' -f1)"; } > "$1/../REPO-VERIFIED"
     }
@@ -364,6 +364,8 @@ else
             refuse "sign refuses a record whose checks did not pass" env OPSBOOK_REPO_SIGN_PASS=test-pass "$S" --gnupghome "$GH" --key "$FPR" --repo "$R"
             mkverified "$R"; sed -i 's/^release_sha256: .*/release_sha256: 0000/' "$T/b1/REPO-VERIFIED"
             refuse "sign refuses a Release that is not the verified one" env OPSBOOK_REPO_SIGN_PASS=test-pass "$S" --gnupghome "$GH" --key "$FPR" --repo "$R"
+            mkverified "$R" "" passed 7 someone/termux-generator
+            refuse "sign refuses a record that names another repository" env OPSBOOK_REPO_SIGN_PASS=test-pass "$S" --gnupghome "$GH" --key "$FPR" --repo "$R"
             mkverified "$R" "" passed ""
             refuse "sign refuses a record that names no run" env OPSBOOK_REPO_SIGN_PASS=test-pass "$S" --gnupghome "$GH" --key "$FPR" --repo "$R"
             ln -sf /dev/null "$T/b1/REPO-VERIFIED"
@@ -459,19 +461,20 @@ else
     cat > "$V/bin/gh" <<'GH'
 #!/bin/sh
 case "$1 $2" in
-  "api repos/"*) printf '%s\n' "$GH_META" ;;
-  "run download") while [ $# -gt 0 ]; do [ "$1" = -D ] && dest="$2"; shift; done; cp -a "$GH_ART"/. "$dest"/ ;;
-  "attestation verify") echo '[]'; exit "${GH_ATTEST:-0}" ;;
+  "api repos/"*) printf '%s\n' "$*" >> "$GH_LOG"; printf '%s\n' "$GH_META" ;;
+  "run download") printf '%s\n' "$*" >> "$GH_LOG"; while [ $# -gt 0 ]; do [ "$1" = -D ] && dest="$2"; shift; done; cp -a "$GH_ART"/. "$dest"/ ;;
+  "attestation verify") printf '%s\n' "$*" >> "$GH_LOG"; echo '[]'; exit "${GH_ATTEST:-0}" ;;
   *) echo "gh stub: $*" >&2; exit 9 ;;
 esac
 GH
     chmod +x "$V/bin/gh"
-    good_meta() { echo ".github/workflows/opsbook-build.yml|schedule|main|o/r|completed|success|${1:-$SHA1}"; }
+    PIN=bitthief/termux-generator
+    good_meta() { echo ".github/workflows/opsbook-build.yml|schedule|main|$PIN|completed|success|${1:-$SHA1}"; }
     vn=0
     vrun() { # vrun <meta> <artifact dir> [attest rc] [profile]: the verifier against the stubs; its output in $V/out.txt
-        vn=$((vn + 1)); VOUT="$V/out$vn"
-        PATH="$V/bin:$PATH" GH_META="$1" GH_ART="$2" GH_ATTEST="${3:-0}" \
-            "$VER" --gh-repo o/r --run-id 5 --profile "${4:-island}" --out "$VOUT" --clone "$V/clone" > "$V/out.txt" 2>&1
+        vn=$((vn + 1)); VOUT="$V/out$vn"; : > "$V/gh.log"
+        PATH="$V/bin:$PATH" GH_LOG="$V/gh.log" GH_META="$1" GH_ART="$2" GH_ATTEST="${3:-0}" \
+            "$VER" --run-id 5 --profile "${4:-island}" --out "$VOUT" --clone "$V/clone" > "$V/out.txt" 2>&1
     }
     art() { local a; a="$(mktemp -d "$V/art.XXXXXX")"; cp "$1" "$a/repo.tar"; echo "$a"; }
     GOOD="$(art "$V/good.tar")"
@@ -481,10 +484,25 @@ GH
         && grep -qx "head_sha: $SHA1" "$rec" && grep -qx "release_sha256: $(sha256sum "$VOUT/repo/dists/stable/Release" | cut -d' ' -f1)" "$rec"; then
         ok "  REPO-VERIFIED names the check, this host, the run, its commit and the Release the sign script re-reads"
     else bad "  REPO-VERIFIED names the check, this host, the run, its commit and the Release the sign script re-reads"; fi
+    # what gh was asked: the run by id from the pinned repository, the profile's artifact, and the attestation with
+    # every constraint and its value
+    ghl() { grep -q -F -- "$1" "$V/gh.log"; }
+    if ghl "api repos/$PIN/actions/runs/5 --jq" && ghl ".path, .event, .head_branch, .head_repository.full_name, .status, .conclusion, .head_sha"; then
+        ok "  gh: the run read from the API by id, with the fields checked"; else bad "  gh: the run read from the API by id, with the fields checked"; fi
+    if ghl "run download 5 -R $PIN -n opsbook-island-repo -D "; then ok "  gh: the profile's artifact downloaded by run id"; else bad "  gh: the profile's artifact downloaded by run id"; fi
+    att="$(grep '^attestation verify' "$V/gh.log")"
+    attok=1
+    for want in "-R $PIN" "--signer-workflow $PIN/.github/workflows/opsbook-build.yml" "--source-ref refs/heads/main" \
+        "--source-digest $SHA1" "--deny-self-hosted-runners" "/download/repo.tar"; do
+        case "$att " in *"$want "*) ;; *) attok=0; echo "      missing: $want" ;; esac
+    done
+    if [ "$attok" = 1 ]; then ok "  gh: attestation verify with the repository, signer workflow, source ref, the run's commit, no self-hosted runner"
+    else bad "  gh: attestation verify with the repository, signer workflow, source ref, the run's commit, no self-hosted runner"; fi
     refuse "another workflow file" vrun ".github/workflows/other.yml|schedule|main|o/r|completed|success|$SHA1" "$GOOD"
     refuse "a pull_request run" vrun ".github/workflows/opsbook-build.yml|pull_request|main|o/r|completed|success|$SHA1" "$GOOD"
     refuse "a run on another branch" vrun ".github/workflows/opsbook-build.yml|push|dev|o/r|completed|success|$SHA1" "$GOOD"
     refuse "a run from a fork" vrun ".github/workflows/opsbook-build.yml|push|main|x/r|completed|success|$SHA1" "$GOOD"
+    refuse "a fork's name as --gh-repo" env PATH="$V/bin:$PATH" GH_LOG="$V/gh.log" GH_META="$(good_meta | sed "s|$PIN|someone/termux-generator|")" GH_ART="$GOOD" "$VER" --gh-repo someone/termux-generator --run-id 5 --profile island --out "$V/o-fork" --clone "$V/clone"
     refuse "a run with no repository in the answer (null)" vrun ".github/workflows/opsbook-build.yml|push|main|-|completed|success|$SHA1" "$GOOD"
     refuse "a failed run" vrun ".github/workflows/opsbook-build.yml|push|main|o/r|completed|failure|$SHA1" "$GOOD"
     refuse "a commit that is not on the hub's main" vrun "$(good_meta 0123456789abcdef0123456789abcdef01234567)" "$GOOD"
@@ -509,10 +527,11 @@ t.close()' "$V/dotdot.tar"
     mktar termux.knox "$V/knox.tar"
     refuse "the other profile's repository" vrun "$(good_meta)" "$(art "$V/knox.tar")"
     expect "  which verifies as knox" vrun "$(good_meta)" "$(art "$V/knox.tar")" 0 knox
+    if grep -q -F -- "-n opsbook-knox-repo " "$V/gh.log"; then ok "  and downloads knox's artifact"; else bad "  and downloads knox's artifact"; fi
     refuse "packages.list at the run's commit names a package the repository lacks" vrun "$(good_meta "$SHA2")" "$GOOD"
     mkdir -p "$V/full"; echo x > "$V/full/x"
-    refuse "an output folder that is not empty" env PATH="$V/bin:$PATH" GH_META="$(good_meta)" GH_ART="$GOOD" "$VER" --gh-repo o/r --run-id 5 --profile island --out "$V/full" --clone "$V/clone"
-    refuse "a run id that is not a number" env PATH="$V/bin:$PATH" GH_META="$(good_meta)" GH_ART="$GOOD" "$VER" --gh-repo o/r --run-id '5;id' --profile island --out "$V/o-x" --clone "$V/clone"
+    refuse "an output folder that is not empty" env PATH="$V/bin:$PATH" GH_LOG="$V/gh.log" GH_META="$(good_meta)" GH_ART="$GOOD" "$VER" --run-id 5 --profile island --out "$V/full" --clone "$V/clone"
+    refuse "a run id that is not a number" env PATH="$V/bin:$PATH" GH_LOG="$V/gh.log" GH_META="$(good_meta)" GH_ART="$GOOD" "$VER" --run-id '5;id' --profile island --out "$V/o-x" --clone "$V/clone"
 fi
 
 echo "$FAILS failure(s)"
