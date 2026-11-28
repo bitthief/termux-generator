@@ -81,7 +81,9 @@ jobs:
           set -uo pipefail
           # The tree holds no lockfile or manifest today (shell, the Python standard library, termux-packages fetched at
           # build time): osv-scanner then exits 128 ("no package sources found"), which passes; a manifest added later
-          # is scanned and a known vulnerability (exit 1) fails the gate.
-          osv-scanner scan source --recursive .; rc=$?
+          # is scanned and a known vulnerability (exit 1) fails the gate. GitHub runs a step as `bash -e {0}` and
+          # `set -uo pipefail` leaves -e on, so the exit code is caught by `||`, never read after the command.
+          rc=0
+          osv-scanner scan source --recursive . || rc=$?
           if [ "$rc" -eq 0 ] || [ "$rc" -eq 128 ]; then exit 0; fi
           exit "$rc"
