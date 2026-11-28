@@ -100,7 +100,7 @@ opsbook/opsbook-build.sh --repo-url-base https://<host> --repo-key opsbook/repo-
   the monthly rebuild re-dates by itself. The Date is the build's own clock (`SOURCE_DATE_EPOCH` is not read);
   `verify` refuses a Date more than ten minutes ahead and a Valid-Until more than 90 days and a day ahead, so
   neither a wrong clock nor a hand-edited Release gets a signature that outlives the decided window.
-- **Only what the signing machine verified is signed and published.** The sign script wants `REPO-VERIFIED` beside the
+- **Only what the signing machine verified or built itself is signed and published.** The sign script wants `REPO-VERIFIED` beside the
   repository, written by `opsbook/opsbook-repo-verify.sh --run-id ID --profile island|knox --out DIR` (the repository pinned in the script, a fork refused)
   after it checked a run of `.github/workflows/opsbook-build.yml` on GitHub: the run read from the API by its id (our
   workflow, event schedule/workflow_dispatch/push, branch main, our repository and not a fork, success), its commit on
@@ -112,8 +112,10 @@ opsbook/opsbook-build.sh --repo-url-base https://<host> --repo-key opsbook/repo-
   `BUILDINFO` in `repo.tar` naming the run's commit and the termux-packages pin committed there
   (`opsbook/termux-packages.pin`), so a repository variable changed on GitHub without a commit gives no signable
   build. An older successful run verifies too (its age is shown): signing it is the signer's downgrade, not one the
-  script refuses. A local build's `REPO-BUILT` alone is no longer signed - nor re-signed: a repository published
-  before this change carries only `REPO-BUILT` and is replaced by a verified build before its Valid-Until. After the two signatures the Release is compared
+  script refuses. Until one verified build has gone through a full cycle on a phone, a local build's `REPO-BUILT`
+  (this host, every check passed, a clean tree, the Release as built) is signed too, and so is the re-sign of a
+  repository published before this change; then `REPO-VERIFIED` alone. A `REPO-VERIFIED` that is there is the record
+  read - a bad one is refused, never passed over for a `REPO-BUILT` beside it. After the two signatures the Release is compared
   with the record once more; a Release that changed meanwhile loses both signatures. That record is a guard against
   signing the wrong folder, not a proof against someone who can write to this account; the attestation trusts
   GitHub's runner image, the pinned actions and the builder image.

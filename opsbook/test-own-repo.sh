@@ -353,11 +353,24 @@ else
         if [ -z "$FPR" ]; then
             echo "  [SKIP] no throwaway key could be made: signing is not tested"
         else
-            # only a repository verified here (opsbook-repo-verify.sh: the run, the commit, the attestation, the tree) is signed
+            # only a repository this machine verified (REPO-VERIFIED) or built (REPO-BUILT; Q1 (b)) is signed
             refuse "sign refuses a repository without a record" env OPSBOOK_REPO_SIGN_PASS=test-pass "$S" --gnupghome "$GH" --key "$FPR" --repo "$R"
-            mkbuilt "$R"
-            refuse "sign refuses a repository with only REPO-BUILT (a local build)" env OPSBOOK_REPO_SIGN_PASS=test-pass "$S" --gnupghome "$GH" --key "$FPR" --repo "$R"
-            rm -f "$T/b1/REPO-BUILT"
+            mkbuilt "$R" some-runner
+            refuse "sign refuses a local build made on another host" env OPSBOOK_REPO_SIGN_PASS=test-pass "$S" --gnupghome "$GH" --key "$FPR" --repo "$R"
+            mkbuilt "$R" "" failed
+            refuse "sign refuses a local build whose checks did not pass" env OPSBOOK_REPO_SIGN_PASS=test-pass "$S" --gnupghome "$GH" --key "$FPR" --repo "$R"
+            mkbuilt "$R"; sed -i 's/^release_sha256: .*/release_sha256: 0000/' "$T/b1/REPO-BUILT"
+            refuse "sign refuses a Release that is not the built one" env OPSBOOK_REPO_SIGN_PASS=test-pass "$S" --gnupghome "$GH" --key "$FPR" --repo "$R"
+            mkbuilt "$R" "" passed yes
+            refuse "sign refuses a build from a changed tree (fork_dirty: yes)" env OPSBOOK_REPO_SIGN_PASS=test-pass "$S" --gnupghome "$GH" --key "$FPR" --repo "$R"
+            sed -i '/^fork_dirty: /d' "$T/b1/REPO-BUILT"
+            refuse "  and one whose record does not say fork_dirty at all" env OPSBOOK_REPO_SIGN_PASS=test-pass "$S" --gnupghome "$GH" --key "$FPR" --repo "$R"
+            # a REPO-VERIFIED that is there is the record read: a bad one is refused, never passed over for a good REPO-BUILT
+            mkbuilt "$R"; mkverified "$R" some-runner
+            refuse "sign refuses a bad REPO-VERIFIED beside a good REPO-BUILT" env OPSBOOK_REPO_SIGN_PASS=test-pass "$S" --gnupghome "$GH" --key "$FPR" --repo "$R"
+            ln -sf /nonexistent "$T/b1/REPO-VERIFIED"
+            refuse "  and a dangling REPO-VERIFIED link beside it" env OPSBOOK_REPO_SIGN_PASS=test-pass "$S" --gnupghome "$GH" --key "$FPR" --repo "$R"
+            rm -f "$T/b1/REPO-VERIFIED" "$T/b1/REPO-BUILT"
             mkverified "$R" some-runner
             refuse "sign refuses a record written on another host" env OPSBOOK_REPO_SIGN_PASS=test-pass "$S" --gnupghome "$GH" --key "$FPR" --repo "$R"
             mkverified "$R" "" failed
@@ -391,6 +404,10 @@ else
             if [ "$(grep -c 'gpg clean' "$T/spy.log" 2>/dev/null)" -ge 3 ] && ! grep -q 'saw it' "$T/spy.log"; then ok "  no child of the script had the passphrase in its environment"
             else bad "  no child of the script had the passphrase in its environment ($(grep -c 'saw it' "$T/spy.log" 2>/dev/null) saw it)"; fi
             if [ "$(tail -n 1 "$T/spy.log")" = "gpgconf clean" ]; then ok "  and the home's daemons are stopped last"; else bad "  and the home's daemons are stopped last"; fi
+            mkdir -p "$T/b6"; R6="$T/b6/repo"
+            python3 "$PY" build --debs "$D" --out "$R6" --instance termux.island --date "$NOW" >/dev/null 2>&1; mkbuilt "$R6"
+            if env OPSBOOK_REPO_SIGN_PASS=test-pass "$S" --gnupghome "$GH" --key "$FPR" --repo "$R6" 2>&1 | grep -q 'on its REPO-BUILT'; then
+                ok "sign signs a local build beside REPO-BUILT (Q1 (b)) and says which record"; else bad "sign signs a local build beside REPO-BUILT (Q1 (b)) and says which record"; fi
             # a Release that changes between the check and the signatures: gpg is wrapped to change it at the detached one
             mkdir -p "$T/b5" "$T/race"; R5="$T/b5/repo"
             python3 "$PY" build --debs "$D" --out "$R5" --instance termux.island --date "$NOW" >/dev/null 2>&1; mkverified "$R5"
