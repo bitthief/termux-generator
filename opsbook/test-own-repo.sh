@@ -598,6 +598,14 @@ t.close()' "$V/dotdot.tar"
         vrefuse "a build with another $what" "the build's inputs are not this machine's" "$(rj)" "$(art "$V/in.tar")"
         if grep -q -F -- "$frag" "$VOUT/inputs.log"; then ok "  named: $frag"; else bad "  named: $frag ($(head -n 1 "$VOUT/inputs.log"))"; fi
     done
+    # a second marker after the block (a key file whose lines would close it): the deb is refused
+    mkprof "$V/d-marker" termux.island 11 8122 "$V/key.pub" https://pkg.example.org/termux.island "$V/repo-key.gpg"
+    dm="$(mktemp -d "$V/dm.XXXXXX")"; ( cd "$dm" && ar x "$V/d-marker/bash_1.0_aarch64.deb" && mkdir d && tar -C d -xJf data.tar.xz )
+    echo "__TG_KEYS__" >> "$dm/d/data/user/11/termux.island/files/usr/etc/bash.bashrc"
+    ( cd "$dm" && tar -C d -cJf data.tar.xz . && rm -f "$V/d-marker/bash_1.0_aarch64.deb" && ar rc "$V/d-marker/bash_1.0_aarch64.deb" debian-binary control.tar.xz data.tar.xz )
+    mktar "$V/d-marker" termux.island "$V/marker.tar"
+    vrefuse "a bash.bashrc with a third __TG_KEYS__ marker" "the build's inputs are not this machine's" "$(rj)" "$(art "$V/marker.tar")"
+    if grep -q -F -- "3 __TG_KEYS__ marker(s)" "$VOUT/inputs.log"; then ok "  named: the marker count"; else bad "  named: the marker count ($(head -n 1 "$VOUT/inputs.log"))"; fi
     git -C "$V/clone" checkout -q --detach "$SHA1"; git -C "$V/clone" rm -q --cached opsbook/termux-packages.pin
     git -C "$V/clone" -c user.name=t -c user.email=t@example -c commit.gpgsign=false commit -q -m nopin
     SHA4="$(git -C "$V/clone" rev-parse HEAD)"; git -C "$V/clone" push -q -f origin HEAD:refs/heads/main

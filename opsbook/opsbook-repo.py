@@ -167,8 +167,9 @@ def cmd_inputs(args):
         blocks = re.findall(r"<<'__TG_KEYS__'\n(.*?)\n__TG_KEYS__\n", text, re.S)
         with open(args.authorized_key, "rb") as f:
             want_keys = lines_of(f.read())
-        if len(blocks) != 1:
-            bad.append(f"bash: {len(blocks)} authorized-key blocks in bash.bashrc, not one")
+        markers = len(re.findall(r"__TG_KEYS__", text))
+        if len(blocks) != 1 or markers != 2:
+            bad.append(f"bash: {len(blocks)} authorized-key block(s) and {markers} __TG_KEYS__ marker(s) in bash.bashrc, not one block and two")
         elif lines_of(blocks[0].encode("utf-8")) != want_keys:
             bad.append(f"bash: the authorized keys in bash.bashrc are not {args.authorized_key}'s")
         for key, want in (("Port", str(args.port)), ("ListenAddress", args.listen)):

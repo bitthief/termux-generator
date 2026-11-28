@@ -58,7 +58,7 @@ while [ $# -gt 0 ]; do
         --out) need_arg "$@"; OUT="$2"; shift ;;
         --config) need_arg "$@"; CONFIG="$2"; shift ;;
         --clone) need_arg "$@"; CLONE="$2"; shift ;;
-        -h|--help) sed -n '2,41p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '2,39p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) die "unknown option '$1'" ;;
     esac
     shift
