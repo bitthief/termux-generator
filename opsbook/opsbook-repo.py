@@ -15,6 +15,11 @@ instance, holding exactly what our build produced.
           Release against the indexes, the indexes against the pool, SHA256SUMS against every file, Valid-Until
           present and not passed (with --min-valid-days: at least that far off); with --keyring also InRelease
           and Release.gpg by gpgv (and that InRelease's text is Release's).
+  inputs  --repo DIR --instance NAME --user N --port P --listen ADDR --authorized-key FILE --repo-url URL --repo-key FILE
+          what the build put into the packages that carry this machine's choices, read from the debs themselves: the
+          bash deb's etc/bash.bashrc under /data/user/<N>/<instance> (the key-only sshd's key block, Port, ListenAddress),
+          the apt deb's etc/apt/sources.list (the one line `deb URL stable main`) and termux-keyring's key (byte for
+          byte, the only one in trusted.gpg.d). opsbook-repo-verify.sh runs it before a workflow build is signed.
 
 Standard library only. A file name never carries the epoch's colon (Windows and some sync tools refuse it); the
 Version field keeps it. Exit 0 ok, 1 a check failed, 2 usage.
@@ -59,8 +64,8 @@ class RepoError(Exception):
     pass
 
 
-def ar_members(path):
-    """Yield (name, bytes) for each member of a .deb (a plain ar archive)."""
+def ar_members(path, want="control.tar"):
+    """Yield (name, bytes) for each member of a .deb (a plain ar archive) whose name starts with want."""
     with open(path, "rb") as f:
         if f.read(8) != b"!<arch>\n":
             raise RepoError(f"{path}: not an ar archive")
@@ -75,7 +80,7 @@ def ar_members(path):
                 size = int(head[48:58].decode("ascii").strip())
             except ValueError:
                 raise RepoError(f"{path}: a broken ar size") from None
-            if name.startswith("control.tar"):
+            if name.startswith(want):
                 data = f.read(size)
                 if len(data) != size:
                     raise RepoError(f"{path}: cut short in {name}")
@@ -107,6 +112,91 @@ def control_of(path):
                     return parse_control(text, path)
         raise RepoError(f"{path}: no control file in {name}")
     raise RepoError(f"{path}: no control.tar member")
+
+
+def data_files(path):
+    """The regular files and links of a .deb's data.tar: {normalised path: bytes, or ('link', target)}."""
+    out = {}
+    for name, data in ar_members(path, "data.tar"):
+        if name == "data.tar.xz":
+            raw = lzma.decompress(data)
+        elif name == "data.tar.gz":
+            raw = gzip.decompress(data)
+        elif name == "data.tar":
+            raw = data
+        else:
+            raise RepoError(f"{path}: {name} is a compression this tool does not read")
+        with tarfile.open(fileobj=io.BytesIO(raw)) as tar:
+            for member in tar:
+                key = "/" + member.name.lstrip("./")
+                if member.isfile():
+                    out[key] = tar.extractfile(member).read()
+                elif member.issym() or member.islnk():
+                    out[key] = ("link", member.linkname)
+        return out
+    raise RepoError(f"{path}: no data.tar member")
+
+
+def cmd_inputs(args):
+    """The machine's choices as the debs carry them; every difference is listed, exit 1 on any."""
+    root = os.path.abspath(args.repo)
+    idx = os.path.join(root, "dists", SUITE, "main", f"binary-{args.arch}", "Packages")
+    if not os.path.isfile(idx):
+        raise RepoError(f"{idx}: missing")
+    with open(idx, encoding="utf-8") as f:
+        stanzas = list(parse_index(f.read()))
+    def deb_of(pkg):
+        hits = [d for d in stanzas if d.get("Package") == pkg]
+        if len(hits) != 1:
+            raise RepoError(f"the index holds {len(hits)} stanzas of {pkg}, not one")
+        rel = hits[0].get("Filename", "")
+        full = os.path.normpath(os.path.join(root, rel))
+        if not rel or not full.startswith(root + os.sep) or not os.path.isfile(full):
+            raise RepoError(f"{pkg}: its Filename {rel!r} is not a file in the repository")
+        return data_files(full)
+    def lines_of(raw):
+        return [ln.strip() for ln in raw.decode("utf-8").replace("\r", "").splitlines() if ln.strip() and not ln.lstrip().startswith("#")]
+    prefix = f"/data/user/{args.user}/{args.instance}/files/usr"
+    bad = []
+    bash = deb_of("bash")
+    rc = bash.get(f"{prefix}/etc/bash.bashrc")
+    if not isinstance(rc, bytes):
+        bad.append(f"bash: no {prefix}/etc/bash.bashrc (another user or instance?)")
+    else:
+        text = rc.decode("utf-8")
+        blocks = re.findall(r"<<'__TG_KEYS__'\n(.*?)\n__TG_KEYS__\n", text, re.S)
+        with open(args.authorized_key, "rb") as f:
+            want_keys = lines_of(f.read())
+        markers = len(re.findall(r"__TG_KEYS__", text))
+        if len(blocks) != 1 or markers != 2:
+            bad.append(f"bash: {len(blocks)} authorized-key block(s) and {markers} __TG_KEYS__ marker(s) in bash.bashrc, not one block and two")
+        elif lines_of(blocks[0].encode("utf-8")) != want_keys:
+            bad.append(f"bash: the authorized keys in bash.bashrc are not {args.authorized_key}'s")
+        for key, want in (("Port", str(args.port)), ("ListenAddress", args.listen)):
+            got = set(re.findall(rf"\b{key} ([^\s']+)'", text))
+            if got != {want}:
+                bad.append(f"bash: sshd's {key} in bash.bashrc is {sorted(got) or 'missing'}, not {want}")
+    apt = deb_of("apt")
+    src = apt.get(f"{prefix}/etc/apt/sources.list")
+    want_src = [f"deb {args.repo_url} stable main"]
+    if not isinstance(src, bytes):
+        bad.append(f"apt: no {prefix}/etc/apt/sources.list")
+    elif lines_of(src) != want_src:
+        bad.append(f"apt: sources.list says {lines_of(src)}, not {want_src}")
+    keyring = deb_of("termux-keyring")
+    with open(args.repo_key, "rb") as f:
+        want_key = f.read()
+    if keyring.get(f"{prefix}/share/termux-keyring/opsbook-profile-repo.gpg") != want_key:
+        bad.append(f"termux-keyring: its opsbook-profile-repo.gpg is not {args.repo_key}")
+    trusted = sorted(k for k in keyring if k.startswith(f"{prefix}/etc/apt/trusted.gpg.d/"))
+    if trusted != [f"{prefix}/etc/apt/trusted.gpg.d/opsbook-profile-repo.gpg"]:
+        bad.append(f"termux-keyring: trusted.gpg.d holds {[os.path.basename(t) for t in trusted]}, not the one key")
+    for b in bad:
+        print(f"[!] {b}", file=sys.stderr)
+    if bad:
+        return 1
+    print(f"inputs: {root} - the key, port {args.port}, listen {args.listen}, user {args.user}, {args.repo_url} and the repository key are this machine's")
+    return 0
 
 
 def parse_control(text, path):
@@ -322,8 +412,8 @@ def cmd_build(args):
 
 def cmd_redate(args):
     """A new Date and Valid-Until for a repository whose packages did not change: the signatures go (they were over
-    the old text), SHA256SUMS is written again, and a REPO-BUILT beside the repository that named the old Release
-    names the new one - a record that did not name it is left alone, so the sign script still refuses."""
+    the old text), SHA256SUMS is written again, and a REPO-VERIFIED or REPO-BUILT beside the repository that named the
+    old Release names the new one - a record that did not name it is left alone, so the sign script still refuses."""
     valid_days = valid_days_of(args)
     root = os.path.abspath(args.repo)
     dists = os.path.join(root, "dists", SUITE)
@@ -352,17 +442,20 @@ def cmd_redate(args):
             os.remove(os.path.join(dists, name))
     write_bytes(release_path, "\n".join(lines).encode("utf-8"))
     write_sums(root)
-    built = os.path.join(os.path.dirname(root), "REPO-BUILT")
-    kept = "no REPO-BUILT names it"
-    if os.path.isfile(built) and not os.path.islink(built):
+    notes = []
+    for record in ("REPO-VERIFIED", "REPO-BUILT"):
+        built = os.path.join(os.path.dirname(root), record)
+        if not os.path.isfile(built) or os.path.islink(built):
+            continue
         with open(built, encoding="utf-8") as f:
             text = f.read()
         if f"release_sha256: {old_sha}\n" in text:
             write_bytes(built, text.replace(f"release_sha256: {old_sha}\n",
                                             f"release_sha256: {sha256_file(release_path)}\n").encode("utf-8"))
-            kept = "REPO-BUILT names the new Release"
+            notes.append(f"{record} names the new Release")
         else:
-            kept = "REPO-BUILT named another Release and is left as it was"
+            notes.append(f"{record} named another Release and is left as it was")
+    kept = "; ".join(notes) or "no REPO-VERIFIED or REPO-BUILT names it"
     print(f"redate: {root} - valid {valid_days} days from {release_date(date)}, unsigned again, {kept}")
     return 0
 
@@ -585,9 +678,19 @@ def main(argv=None):
     v.add_argument("--keyring", help="the repository's public key (binary keyring) for InRelease and Release.gpg")
     v.add_argument("--min-valid-days", type=int, default=0, help="fail when Valid-Until is nearer than this")
     v.add_argument("--now", help="the time to read Valid-Until against, as a Unix time (default now; for tests)")
+    i = sub.add_parser("inputs", help="the machine's choices as the bash, apt and termux-keyring debs carry them")
+    i.add_argument("--repo", required=True)
+    i.add_argument("--arch", default="aarch64")
+    i.add_argument("--instance", required=True)
+    i.add_argument("--user", required=True, type=int)
+    i.add_argument("--port", required=True, type=int)
+    i.add_argument("--listen", required=True)
+    i.add_argument("--authorized-key", required=True)
+    i.add_argument("--repo-url", required=True)
+    i.add_argument("--repo-key", required=True)
     args = parser.parse_args(argv)
     try:
-        return {"build": cmd_build, "redate": cmd_redate, "verify": cmd_verify}[args.cmd](args)
+        return {"build": cmd_build, "redate": cmd_redate, "verify": cmd_verify, "inputs": cmd_inputs}[args.cmd](args)
     except RepoError as e:
         print(f"[!] {e}", file=sys.stderr)
         return 1

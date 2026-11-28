@@ -100,13 +100,25 @@ opsbook/opsbook-build.sh --repo-url-base https://<host> --repo-key opsbook/repo-
   the monthly rebuild re-dates by itself. The Date is the build's own clock (`SOURCE_DATE_EPOCH` is not read);
   `verify` refuses a Date more than ten minutes ahead and a Valid-Until more than 90 days and a day ahead, so
   neither a wrong clock nor a hand-edited Release gets a signature that outlives the decided window.
-- **Only what the signing machine built itself is signed and published.** The sign script wants the build's `REPO-BUILT` beside the
-  repository, with this host's name and the Release as built; a repository from anywhere else - the workflow's
-  artifact, another machine, a download - is refused, and so is a build from a changed tree (`fork_dirty` other
-  than `no`: a tracked file changed, or any file git does not track in `f-droid-patches`, `play-store-patches` or
-  `plugins`, whose every file the build applies). After the two signatures the Release is compared with the record
-  once more; a Release that changed meanwhile loses both signatures. That record is a guard against signing the wrong folder, not
-  a proof against someone who can write to this account.
+- **Only what the signing machine verified or built itself is signed and published.** The sign script wants `REPO-VERIFIED` beside the
+  repository, written by `opsbook/opsbook-repo-verify.sh --run-id ID --profile island|knox --out DIR` (the repository pinned in the script, a fork refused)
+  after it checked a run of `.github/workflows/opsbook-build.yml` on GitHub: the run read from the API by its id (our
+  workflow, event schedule/workflow_dispatch/push, branch main, our repository and not a fork, success), its commit on
+  the hub's main, the artifact `opsbook-<profile>-repo` (one `repo.tar`) attested by that workflow at that commit
+  (`gh attestation verify`, self-hosted runners denied), and the repository inside (files and folders under `repo/`
+  only, `opsbook-repo.py verify`, the profile's Codename and Label, every name of `packages.list` at that commit
+  present), and the build's inputs are this machine's - read from the debs themselves (the key-only sshd's keys, port,
+  listen address and user in bash, apt's sources.list, termux-keyring's key) against `opsbook/local.conf`, and the
+  `BUILDINFO` in `repo.tar` naming the run's commit and the termux-packages pin committed there
+  (`opsbook/termux-packages.pin`), so a repository variable changed on GitHub without a commit gives no signable
+  build. An older successful run verifies too (its age is shown): signing it is the signer's downgrade, not one the
+  script refuses. Until one verified build has gone through a full cycle on a phone, a local build's `REPO-BUILT`
+  (this host, every check passed, a clean tree, the Release as built) is signed too, and so is the re-sign of a
+  repository published before this change; then `REPO-VERIFIED` alone. A `REPO-VERIFIED` that is there is the record
+  read - a bad one is refused, never passed over for a `REPO-BUILT` beside it. After the two signatures the Release is compared
+  with the record once more; a Release that changed meanwhile loses both signatures. That record is a guard against
+  signing the wrong folder, not a proof against someone who can write to this account; the attestation trusts
+  GitHub's runner image, the pinned actions and the builder image.
 - **Signing** happens where the vault is, never in CI: the repository key is its own (not the APK keystore, not a
   personal key), in a GnuPG home of its own (mode 0700; keep it outside every repo and synced folder - the scripts
   check the mode, not the place), its passphrase in `OPSBOOK_REPO_SIGN_PASS` for the one command, from a password
@@ -133,10 +145,10 @@ opsbook/opsbook-build.sh --repo-url-base https://<host> --repo-key opsbook/repo-
   A phone that already has that version is not offered the rebuilt bytes (apt sees the same version) - a change
   that must reach the phone needs a version bump in the package's build. Where it is served and under which name
   is not decided in this repo; the DNS record and the web server's site are steps outside it.
-- **CI** (`.github/workflows/opsbook-profile-repo.yml`, not run yet) is a build check and nothing else: the same
-  build on a GitHub runner from public inputs, both actions pinned by commit. Its artifact is never signed and never
-  published - its `ARTIFACT-SHA256SUMS` is written by the job that made the files and proves nothing about them.
-  No signing key goes into GitHub.
+- **CI** (`.github/workflows/opsbook-profile-repo.yml`, not run yet) is a build check: the same build on a GitHub
+  runner from public inputs, both actions pinned by commit; its artifact carries no attestation and is never signed -
+  its `ARTIFACT-SHA256SUMS` is written by the job that made the files and proves nothing about them. The build that
+  is signed comes from `opsbook-build.yml` (a later change) through the verifier above. No signing key goes into GitHub.
 
 **A key change or a URL change needs a new bootstrap**: an installed profile trusts the key and names the URL it was
 built with. To move an installed profile by hand: replace `$PREFIX/etc/apt/sources.list`,
