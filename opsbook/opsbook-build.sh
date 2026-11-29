@@ -38,6 +38,8 @@ REPO_URL_BASE=""
 REPO_KEY=""
 PACKAGES_FILE=""
 PIN=""
+PIN_SOURCE=""
+SOURCE_CACHE_DIR=""
 PACKAGES_MIN_FREE_GIB="12"
 CONFIG=""
 
@@ -64,8 +66,11 @@ Usage: opsbook/opsbook-build.sh --authorized-key FILE [options]
   --packages FILE         packages to build after the bootstrap, one name per line (# comments); kept as debs and
                           put in the repository. A package that fails is reported and the rest go on
   --packages-min-free-gib N  stop building --packages below this much free space (default 12)
-  --termux-packages-commit SHA  pin termux-packages to this full commit id (default: the branch tip for the
-                          first profile, and the same commit for the second)
+  --termux-packages-commit SHA|tip  pin termux-packages to this full commit id; 'tip' builds its branch tip (the
+                          second profile then takes the commit the first one got). Default: the commit in the
+                          committed file opsbook/termux-packages.pin
+  --source-cache-dir DIR  keep the verified source downloads here between builds, named by their sha256, and seed
+                          each build from it (each file is used only where a recipe's sha256 names it)
   --dry-run               check the arguments and the toolchain, print the plan, build nothing
   -h, --help              this text
 
@@ -135,6 +140,7 @@ while [ $# -gt 0 ]; do
         --packages) need_arg "$@"; PACKAGES_FILE="$2"; shift ;;
         --packages-min-free-gib) need_arg "$@"; PACKAGES_MIN_FREE_GIB="$2"; shift ;;
         --termux-packages-commit) need_arg "$@"; PIN="$2"; shift ;;
+        --source-cache-dir) need_arg "$@"; SOURCE_CACHE_DIR="$2"; shift ;;
         --dry-run) DRY_RUN=1 ;;
         -h|--help) usage; exit 0 ;;
         *) usage >&2; die "unknown option '$1'" ;;
@@ -179,7 +185,26 @@ valid_port "$KNOX_PORT" || die "--knox-port must be a number from 1024 to 65535,
 [[ "$MIN_FREE_GIB" =~ ^[0-9]+$ ]] || die "--min-free-gib must be a number"
 case "$ONLY" in ""|island|knox) ;; *) die "--only takes island or knox" ;; esac
 [[ "$PACKAGES_MIN_FREE_GIB" =~ ^[0-9]+$ ]] || die "--packages-min-free-gib must be a number"
-[ -z "$PIN" ] || [[ "$PIN" =~ ^[0-9a-f]{40}$ ]] || die "--termux-packages-commit takes a full commit id (40 lowercase hex digits)"
+# the termux-packages pin: the committed file unless the flag names a commit, or 'tip' (the branch tip) explicitly
+PIN_FILE="$REPO/opsbook/termux-packages.pin"
+case "$PIN" in
+    "")
+        [ -f "$PIN_FILE" ] || die "no --termux-packages-commit and no committed pin ($PIN_FILE): give a commit or 'tip'"
+        PIN="$(tr -d '[:space:]' < "$PIN_FILE")"
+        [[ "$PIN" =~ ^[0-9a-f]{40}$ ]] || die "$PIN_FILE must hold one full commit id (40 lowercase hex digits)"
+        PIN_SOURCE="opsbook/termux-packages.pin" ;;
+    tip) PIN=""; PIN_SOURCE="tip (asked for)" ;;
+    *)
+        [[ "$PIN" =~ ^[0-9a-f]{40}$ ]] || die "--termux-packages-commit takes a full commit id (40 lowercase hex digits) or 'tip'"
+        PIN_SOURCE="--termux-packages-commit" ;;
+esac
+if [ -n "$SOURCE_CACHE_DIR" ]; then
+    [[ "$SOURCE_CACHE_DIR" == /* ]] || SOURCE_CACHE_DIR="$PWD/$SOURCE_CACHE_DIR"
+    [[ "$SOURCE_CACHE_DIR" =~ ^[A-Za-z0-9._/-]+$ ]] || die "--source-cache-dir: letters, digits and ._/- only"
+    case "$SOURCE_CACHE_DIR/" in
+        "$REPO"/termux*) die "--source-cache-dir: build-termux.sh removes termux* at the repo's top level" ;;
+    esac
+fi
 
 if [ -n "$REPO_URL_BASE" ] || [ -n "$REPO_KEY" ]; then
     [ -n "$REPO_URL_BASE" ] && [ -n "$REPO_KEY" ] || die "--repo-url-base and --repo-key come together"
@@ -330,7 +355,9 @@ if [ -n "$REPO_URL_BASE" ]; then
 else
     echo "  own repo none - the bootstrap keeps upstream Termux's sources (packages from there do not run in these profiles)"
 fi
-echo "  pin      ${PIN:-termux-packages at its branch tip, and the same commit for the second profile}"
+if [ -n "$PIN" ]; then echo "  pin      $PIN ($PIN_SOURCE)"
+else echo "  pin      termux-packages at its branch tip ($PIN_SOURCE), and the same commit for the second profile"; fi
+[ -z "$SOURCE_CACHE_DIR" ] || echo "  sources  cache $SOURCE_CACHE_DIR"
 if [ "${#EXTRA_PACKAGES[@]}" -gt 0 ]; then echo "  packages ${#EXTRA_PACKAGES[@]} after the bootstrap: ${EXTRA_PACKAGES[*]}"; fi
 for p in "${PROFILES[@]}"; do
     build_args "$p"
@@ -348,6 +375,7 @@ fi
 # --- build -----------------------------------------------------------------------------------------
 
 mkdir -p "$OUT"
+[ -z "$SOURCE_CACHE_DIR" ] || mkdir -p "$SOURCE_CACHE_DIR"
 BUILDINFO="$OUT/BUILDINFO"
 {
     echo "date_utc: $STAMP"
@@ -357,6 +385,10 @@ BUILDINFO="$OUT/BUILDINFO"
     if [ -n "$(git -C "$REPO" status --porcelain --untracked-files=no)" ] \
         || [ -n "$(git -C "$REPO" status --porcelain --untracked-files=all --ignored -- f-droid-patches play-store-patches plugins)" ]; then
         echo "fork_dirty: yes"; else echo "fork_dirty: no"; fi
+    echo "termux_packages_pin_source: $PIN_SOURCE"
+    if [ -n "$SOURCE_CACHE_DIR" ]; then
+        echo "source_cache_dir: $(find "$SOURCE_CACHE_DIR" -maxdepth 1 -type f | wc -l | tr -d ' ') file(s) by sha256 before the build (each used only where a recipe names its sha256)"
+    fi
     echo "listen: $LISTEN"
     echo "authorized_key_sha256: $(sha256sum "$AUTHORIZED_KEY" | cut -d' ' -f1)"
     echo "signing: termux-app debug key (public test keystore) - re-sign with opsbook-sign.sh before a real install"
@@ -487,6 +519,41 @@ check_bootstrap_repo() { # check_bootstrap_repo <profile> <main apk> <asset> <di
     return "$bad"
 }
 
+# After every step that downloads, failed or not, before the next build-termux.sh removes the tree:
+# - BUILDINFO gets one line per source the build fetched, naming who supplied it (opsbook-download-fallback.patch
+#   writes termux-packages-main/opsbook-source-cache/sources.log; lines not of its shape are skipped);
+# - --source-cache-dir: what the build verified and stored under opsbook-source-cache/by-sha256 is copied out:
+#   regular files only (never a symlink), named by a sha256 they hash to, not over a file the folder already keeps.
+SOURCES_SEEN=0
+harvest_sources() { # harvest_sources <profile>
+    local p="$1" f b n=0 line i=0 log="$REPO/termux-packages-main/opsbook-source-cache/sources.log"
+    if [ -f "$log" ] && [ ! -L "$log" ]; then
+        while IFS= read -r line; do
+            i=$((i + 1))
+            [ "$i" -gt "$SOURCES_SEEN" ] || continue
+            if [[ "$line" =~ ^[0-9a-f]{64}\ [A-Za-z0-9._+~-]+\ (present|cache|mirror|origin|debian)\ ([A-Za-z0-9.-]+|-)$ ]]; then
+                echo "$p.source: $line" >> "$BUILDINFO"
+            fi
+        done < "$log"
+        SOURCES_SEEN="$i"
+    fi
+    [ -n "$SOURCE_CACHE_DIR" ] || return 0
+    for f in "$REPO/termux-packages-main/opsbook-source-cache/by-sha256"/*; do
+        b="${f##*/}"
+        if [ -f "$f" ] && [ ! -L "$f" ] && [[ "$b" =~ ^[0-9a-f]{64}$ ]] \
+            && { [ ! -e "$SOURCE_CACHE_DIR/$b" ] || [ -L "$SOURCE_CACHE_DIR/$b" ]; }; then
+            cp "$f" "$SOURCE_CACHE_DIR/.$b.part" || continue
+            if [ "$(sha256sum "$SOURCE_CACHE_DIR/.$b.part" | cut -d' ' -f1)" = "$b" ]; then
+                rm -f "$SOURCE_CACHE_DIR/$b"
+                if mv -f "$SOURCE_CACHE_DIR/.$b.part" "$SOURCE_CACHE_DIR/$b"; then n=$((n + 1)); fi
+            else
+                rm -f "$SOURCE_CACHE_DIR/.$b.part"
+            fi
+        fi
+    done
+    if [ "$n" -gt 0 ]; then echo "  [INFO] source cache: $n new file(s) kept in $SOURCE_CACHE_DIR"; fi
+}
+
 # The debs the bootstrap build left, then --packages one by one in the profile's container (dependencies are
 # built from source: nothing is downloaded from upstream's repository, its packages carry another prefix).
 harvest_debs() { # harvest_debs <profile> <dir>
@@ -513,8 +580,9 @@ build_packages() { # build_packages <profile> <dir>
         set -e
         if [ "$rc" -eq 0 ]; then echo "$pkg ok $(( $(date +%s) - start ))s" >> "$dir/PACKAGES"; okc=$((okc + 1))
         else echo "$pkg FAILED exit $rc $(( $(date +%s) - start ))s" >> "$dir/PACKAGES"; failc=$((failc + 1)); fi
-        # keep what this one produced even if a later package fills the disk
+        # keep what this one produced even if a later package fills the disk (or the job is stopped)
         find "$REPO/termux-packages-main/output" -maxdepth 1 -name '*.deb' -type f -newer "$dir/PACKAGES.start" -exec cp -p {} "$dir/debs/" \; 2>/dev/null || true
+        harvest_sources "$p"
     done
     if [ "$failc" -eq 0 ] && [ "$skipc" -eq 0 ]; then echo "  [PASS] $p: $okc package(s) built after the bootstrap"
     else echo "  [WARN] $p: packages - $okc built, $failc failed, $skipc skipped for space ($dir/PACKAGES, logs in $dir/packages)"; PACKAGE_WARNS=$((PACKAGE_WARNS + failc + skipc)); fi
@@ -553,16 +621,19 @@ for p in "${PROFILES[@]}"; do
     start=$(date +%s)
     set +e
     : > "$dir/PACKAGES.start"
+    SOURCES_SEEN=0   # build-termux.sh starts a new tree, and a new sources.log, for every profile
     (
         cd "$REPO"
         build_args "$p"
-        export OPSBOOK_REPO_URL OPSBOOK_REPO_KEY OPSBOOK_TERMUX_PACKAGES_COMMIT
+        export OPSBOOK_REPO_URL OPSBOOK_REPO_KEY OPSBOOK_TERMUX_PACKAGES_COMMIT OPSBOOK_SOURCE_CACHE_DIR
         OPSBOOK_REPO_URL="$(profile_repo_url "$p")" OPSBOOK_REPO_KEY="$REPO_KEY" OPSBOOK_TERMUX_PACKAGES_COMMIT="$PIN"
+        OPSBOOK_SOURCE_CACHE_DIR="$SOURCE_CACHE_DIR"
         ./build-termux.sh "${BUILD_ARGS[@]}"
     ) > "$dir/build.log" 2>&1
     rc=$?
     set -e
     end=$(date +%s)
+    harvest_sources "$p"
     # both profiles from the same recipes: the second is pinned to what the first one got
     if [ -z "$PIN" ] && [ "$rc" -eq 0 ]; then
         got="$(git -C "$REPO/termux-packages-main" rev-parse HEAD 2>/dev/null || true)"

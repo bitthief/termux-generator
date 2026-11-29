@@ -39,3 +39,5 @@ opsbook-out/
 opsbook/source-cache/
 # one installation's values (opsbook/local.conf.example shows them)
 opsbook/local.conf
+# the committed termux-packages pin (the first line's termux-* would hide it)
+!opsbook/termux-packages.pin

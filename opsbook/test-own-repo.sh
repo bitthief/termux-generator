@@ -230,6 +230,62 @@ refuse "a missing user id" lc "${LCB/ISLAND_USER=11
 /}"
 refuse "port 8022 in the file" lc "${LCB/ISLAND_PORT=8122/ISLAND_PORT=8022}"
 refuse "port 8022 as a flag" lc "$LCB" --knox-port 8022
+COMMITTED_PIN="$(tr -d '[:space:]' < "$REPO/opsbook/termux-packages.pin")"
+if [[ "$COMMITTED_PIN" =~ ^[0-9a-f]{40}$ ]]; then ok "opsbook/termux-packages.pin holds one full commit id"; else bad "opsbook/termux-packages.pin holds one full commit id"; fi
+if lc "$LCB" && grep -qF "pin      $COMMITTED_PIN (opsbook/termux-packages.pin)" "$T/lc.out"; then ok "no pin flag: the committed pin, not the branch tip"; else bad "no pin flag: the committed pin, not the branch tip"; fi
+if lc "$LCB" --termux-packages-commit tip && grep -q 'pin      termux-packages at its branch tip (tip (asked for))' "$T/lc.out"; then ok "'tip' asks for the branch tip"; else bad "'tip' asks for the branch tip"; fi
+if lc "$LCB" --termux-packages-commit 0123456789abcdef0123456789abcdef01234567 && grep -qF 'pin      0123456789abcdef0123456789abcdef01234567 (--termux-packages-commit)' "$T/lc.out"; then ok "a commit given as a flag beats the file"; else bad "a commit given as a flag beats the file"; fi
+refuse "a branch name as --termux-packages-commit" lc "$LCB" --termux-packages-commit master
+mkdir -p "$T/nopin/opsbook"; cp "$REPO/opsbook/opsbook-build.sh" "$T/nopin/opsbook/"
+refuse "no pin flag and no committed pin file" "$T/nopin/opsbook/opsbook-build.sh" --config "$T/lc1.conf" --out "$T/np-out" --dry-run
+echo "master" > "$T/nopin/opsbook/termux-packages.pin"
+refuse "a pin file that holds no full commit id" "$T/nopin/opsbook/opsbook-build.sh" --config "$T/lc1.conf" --out "$T/np-out" --dry-run
+if lc "$LCB" --source-cache-dir "$T/srccache" && grep -qF "sources  cache $T/srccache" "$T/lc.out"; then ok "--source-cache-dir reaches the plan"; else bad "--source-cache-dir reaches the plan"; fi
+refuse "--source-cache-dir inside termux* at the repo's top level (build-termux.sh removes it)" lc "$LCB" --source-cache-dir "$REPO/termux-cache"
+refuse "--source-cache-dir with a space" lc "$LCB" --source-cache-dir "$T/a b"
+# the source cache's harvest (opsbook-build.sh harvest_sources): regular files named by the sha256 they hash to, never
+# over a file already kept, never a symlink; and sources.log's well-formed lines into BUILDINFO, each once
+HV="$T/hv/termux-packages-main/opsbook-source-cache"; mkdir -p "$HV/by-sha256" "$T/hvdir"
+echo new > "$T/hv-new"; H1="$(sha256sum "$T/hv-new" | cut -d' ' -f1)"; cp "$T/hv-new" "$HV/by-sha256/$H1"
+echo build > "$T/hv-build"; H2="$(sha256sum "$T/hv-build" | cut -d' ' -f1)"; cp "$T/hv-build" "$HV/by-sha256/$H2"; echo kept > "$T/hvdir/$H2"
+H3=3333333333333333333333333333333333333333333333333333333333333333; echo "not its hash" > "$HV/by-sha256/$H3"
+echo link > "$T/hv-link"; H4="$(sha256sum "$T/hv-link" | cut -d' ' -f1)"
+MSYS=winsymlinks:nativestrict ln -s "$T/hv-link" "$HV/by-sha256/$H4" 2>/dev/null
+echo x > "$HV/by-sha256/apt-2.8.4.tar.bz2"; echo y > "$HV/by-sha256/.$H1.part"
+printf '%s\n' "$H1 dialog-1.3-20260721.tgz mirror invisible-island.net" "$H2 apt-2.8.4.tar.bz2 cache -" \
+    "$H3 evil\$(id).tgz origin x" "$H1 hello-2.12.tar.gz origin ftp.gnu.org" > "$HV/sources.log"
+: > "$T/hv-buildinfo"
+# shellcheck disable=SC1090,SC2034  # the function read from opsbook-build.sh uses these variables
+( source <(sed -n '/^SOURCES_SEEN=0$/,/^}/p' "$REPO/opsbook/opsbook-build.sh"); REPO="$T/hv" SOURCE_CACHE_DIR="$T/hvdir" BUILDINFO="$T/hv-buildinfo"
+  harvest_sources island; echo "$H1 late.tgz debian deb.debian.org" >> "$HV/sources.log"; harvest_sources island ) > /dev/null 2>&1
+if [ "$(cat "$T/hvdir/$H1" 2>/dev/null)" = new ] && [ "$(cat "$T/hvdir/$H2")" = kept ] && [ ! -e "$T/hvdir/$H3" ] \
+    && [ "$(find "$T/hvdir" -type f | wc -l)" -eq 2 ]; then
+    ok "the harvest copies regular files that hash to their name, never over a kept one, nothing else"
+else bad "the harvest copies regular files that hash to their name, never over a kept one, nothing else"; fi
+if [ -L "$HV/by-sha256/$H4" ]; then
+    if [ ! -e "$T/hvdir/$H4" ]; then ok "  a planted symlink is not copied"; else bad "  a planted symlink is not copied"; fi
+else echo "  [SKIP] symlinks cannot be made here: the planted-symlink check is not run"; fi
+if [ "$(cat "$T/hv-buildinfo")" = "island.source: $H1 dialog-1.3-20260721.tgz mirror invisible-island.net
+island.source: $H2 apt-2.8.4.tar.bz2 cache -
+island.source: $H1 hello-2.12.tar.gz origin ftp.gnu.org
+island.source: $H1 late.tgz debian deb.debian.org" ]; then
+    ok "BUILDINFO gets one line per source naming its supplier, a malformed line skipped, none twice"
+else bad "BUILDINFO gets one line per source naming its supplier, a malformed line skipped, none twice"; fi
+# the generator's seed (termux_generator_steps.sh, patch_bootstraps): from OPSBOOK_SOURCE_CACHE_DIR only regular
+# files that hash to their 64-hex name reach the tree; a symlink, a wrong hash or another name stays behind
+SD="$T/seed"; mkdir -p "$SD/src" "$SD/run/termux-packages-main/opsbook-source-cache/by-sha256"
+cp "$T/hv-new" "$SD/src/$H1"; echo "other bytes" > "$SD/src/$H3"; echo z > "$SD/src/notahash.tgz"
+MSYS=winsymlinks:nativestrict ln -s "$T/hv-link" "$SD/src/$H4" 2>/dev/null
+awk '/^    if \[ -n "\$\{OPSBOOK_SOURCE_CACHE_DIR:-\}" \]; then$/ {on=1} on {print} on && /^    fi$/ {exit}' \
+    "$REPO/scripts/termux_generator_steps.sh" > "$SD/block.sh"
+{ echo 'seed() {'; cat "$SD/block.sh"; echo '}'; } > "$SD/seed.sh"
+# shellcheck disable=SC1091,SC2034  # the block read from the generator uses the variable
+( cd "$SD/run" && OPSBOOK_SOURCE_CACHE_DIR="$SD/src" && source "$SD/seed.sh" && set -e && seed ) > /dev/null 2>&1
+SEEDED="$SD/run/termux-packages-main/opsbook-source-cache/by-sha256"
+if [ -s "$SD/block.sh" ] && [ "$(cat "$SEEDED/$H1" 2>/dev/null)" = new ] && [ "$(find "$SEEDED" -mindepth 1 | wc -l)" -eq 1 ]; then
+    ok "the seed copies only regular files that hash to their 64-hex name (a wrong hash, another name, a symlink stay out)"
+else bad "the seed copies only regular files that hash to their 64-hex name (a wrong hash, another name, a symlink stay out)"; fi
+if [ ! -L "$SD/src/$H4" ]; then echo "  [SKIP] symlinks cannot be made here: the seed's symlink case is not exercised"; fi
 refuse "a missing --config file" "$REPO/opsbook/opsbook-build.sh" --config "$T/none.conf" --dry-run
 expect "--help with an unreadable --config still prints the help" "$REPO/opsbook/opsbook-build.sh" --config "$T/none.conf" --help
 
