@@ -131,6 +131,14 @@ jobs:
             echo "upstream's termux_download.sh at $ref could not be fetched: the stand-in only"
             bash opsbook/test-download-fallback.sh
           fi
+          # the Ubuntu index retry patch against upstream's helper at the same pin (run 46237585883 died in it on curl 35)
+          if curl -fsSL --retry 3 -o "$RUNNER_TEMP/tp-src/scripts/build/termux_download_ubuntu_packages.sh" \
+              "https://raw.githubusercontent.com/termux/termux-packages/$ref/scripts/build/termux_download_ubuntu_packages.sh"; then
+            TERMUX_PACKAGES_SRC="$RUNNER_TEMP/tp-src" bash opsbook/test-ubuntu-index-retry.sh
+          else
+            echo "upstream's termux_download_ubuntu_packages.sh at $ref could not be fetched: the patch's lines only"
+            bash opsbook/test-ubuntu-index-retry.sh
+          fi
       - name: Record the checkout before the cache restore
         run: |
           git status --porcelain --untracked-files=all --ignored > "$RUNNER_TEMP/tree-before"

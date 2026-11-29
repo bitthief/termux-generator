@@ -1,0 +1,21 @@
+--- a/scripts/build/termux_download_ubuntu_packages.sh
++++ b/scripts/build/termux_download_ubuntu_packages.sh
+@@ -36,9 +36,15 @@
+ 		# Do we already have this?
+ 		if [[ ! -e "${cache_directory}_$channel.gz" ]]; then
+ 			echo "Downloading package index for Ubuntu '$UBUNTU_RELEASE:${ARCHITECTURE}' ${channel}"
+-			curl -sL \
+-				-o "${cache_directory}_$channel.gz" \
+-				"${MIRROR_URL}/dists/${UBUNTU_RELEASE}/${channel}/binary-${ARCHITECTURE}/Packages.gz"
++			# opsbook: fail on an HTTP error, retry a dropped connection, never keep a partial index (run 46237585883 died
++			# here on one curl exit 35, a TLS connect failure, after 52 minutes)
++			if ! curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 --connect-timeout 30 \
++				-o "${cache_directory}_$channel.gz.part" \
++				"${MIRROR_URL}/dists/${UBUNTU_RELEASE}/${channel}/binary-${ARCHITECTURE}/Packages.gz"; then
++				rm -f "${cache_directory}_$channel.gz.part"
++				termux_error_exit "termux_download_ubuntu_packages: the Ubuntu '$UBUNTU_RELEASE' $channel index could not be fetched from $MIRROR_URL"
++			fi
++			mv -f "${cache_directory}_$channel.gz.part" "${cache_directory}_$channel.gz"
+ 		else
+ 			echo "Already have package index for Ubuntu '$UBUNTU_RELEASE:${ARCHITECTURE}' ${channel}"
+ 		fi
