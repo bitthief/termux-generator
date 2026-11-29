@@ -243,6 +243,15 @@ refuse "a pin file that holds no full commit id" "$T/nopin/opsbook/opsbook-build
 if lc "$LCB" --source-cache-dir "$T/srccache" && grep -qF "sources  cache $T/srccache" "$T/lc.out"; then ok "--source-cache-dir reaches the plan"; else bad "--source-cache-dir reaches the plan"; fi
 refuse "--source-cache-dir inside termux* at the repo's top level (build-termux.sh removes it)" lc "$LCB" --source-cache-dir "$REPO/termux-cache"
 refuse "--source-cache-dir with a space" lc "$LCB" --source-cache-dir "$T/a b"
+# the source cache's harvest (opsbook-build.sh harvest_sources): sha256 names only, never over a file already kept
+HV="$T/hv/termux-packages-main/opsbook-source-cache/by-sha256"; mkdir -p "$HV" "$T/hvdir"
+H1=1111111111111111111111111111111111111111111111111111111111111111; H2=2222222222222222222222222222222222222222222222222222222222222222
+echo new > "$HV/$H1"; echo build > "$HV/$H2"; echo kept > "$T/hvdir/$H2"; echo x > "$HV/apt-2.8.4.tar.bz2"; echo y > "$HV/.$H1.part"
+# shellcheck disable=SC1090,SC2034  # the function read from opsbook-build.sh uses both variables
+( source <(sed -n '/^harvest_sources() {/,/^}/p' "$REPO/opsbook/opsbook-build.sh"); REPO="$T/hv" SOURCE_CACHE_DIR="$T/hvdir"; harvest_sources ) > /dev/null 2>&1
+if [ "$(cat "$T/hvdir/$H1" 2>/dev/null)" = new ] && [ "$(cat "$T/hvdir/$H2")" = kept ] && [ "$(find "$T/hvdir" -type f | wc -l)" -eq 2 ]; then
+    ok "the source cache harvest copies new sha256-named files only, never over a kept one"
+else bad "the source cache harvest copies new sha256-named files only, never over a kept one"; fi
 refuse "a missing --config file" "$REPO/opsbook/opsbook-build.sh" --config "$T/none.conf" --dry-run
 expect "--help with an unreadable --config still prints the help" "$REPO/opsbook/opsbook-build.sh" --config "$T/none.conf" --help
 

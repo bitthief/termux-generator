@@ -20,13 +20,13 @@ How it was checked:
 
 | patch | origin | purpose | still-needed | breaks-on-bump |
 |---|---|---|---|---|
-| f-droid-patches/app-patches/auto-hide-extra-keys.patch | upstream termux-generator, unchanged | termux-app: a setting that hides the extra-keys row automatically | yes: applies at the app tips, not in termux-app | no |
-| f-droid-patches/app-patches/increase-gradle-memory.patch | upstream, unchanged | termux-app gradle.properties: more JVM memory for the build | yes: applies at the tip | no |
-| f-droid-patches/app-patches/local-bootstraps.patch | upstream, unchanged | termux-app takes the bootstraps built here, not the downloaded release | yes: the generator's core (2 hunks with offset) | no |
-| f-droid-patches/app-patches/local-maven.patch | upstream, unchanged | plugins (tasker, float, api, widget) build against the local termux-shared | yes (1 hunk with offset) | no |
-| f-droid-patches/app-patches/local-termux-am-library.patch | upstream, unchanged | termux-shared uses the termux-am-library copy moved into termux-app | yes (1 hunk with offset) | no |
-| f-droid-patches/app-patches/local-termux-gui.patch | upstream, unchanged | termux-gui builds against the local termux-shared | yes | no |
-| f-droid-patches/app-patches/multi-window.patch | upstream, unchanged | termux-app: several windows/sessions side by side | yes; 23 hunks applied with offset, the most fragile app patch | no (no version context; offset drift) |
+| f-droid-patches/app-patches/auto-hide-extra-keys.patch | upstream termux-generator, unchanged | termux-app: the extra-keys row hides while a hardware keyboard is connected (a setting) | yes: applies at the app tips, not in termux-app | no |
+| f-droid-patches/app-patches/increase-gradle-memory.patch | upstream, unchanged | termux-app gradle.properties: the build's JVM heap from 2 GB to 8 GB | yes: applies at the tip | no |
+| f-droid-patches/app-patches/local-bootstraps.patch | upstream, unchanged | termux-app embeds the bootstraps built here (its download of the release bootstraps and their ndkBuild removed) | yes: the generator's core (2 hunks with offset) | no |
+| f-droid-patches/app-patches/local-maven.patch | upstream, unchanged | the plugins (tasker, float, api, widget) take termux-shared from mavenLocal (the copy built here), not a jitpack commit | yes (1 hunk with offset) | no |
+| f-droid-patches/app-patches/local-termux-am-library.patch | upstream, unchanged | termux-shared builds the termux-am-library copy moved into termux-app as a project, not the published v2.0.0 | yes (1 hunk with offset) | no |
+| f-droid-patches/app-patches/local-termux-gui.patch | upstream, unchanged | termux-gui: the gen-proto-keycodes task (registered only off GitHub Actions, it needs the SDK's sources) is never registered | yes | no |
+| f-droid-patches/app-patches/multi-window.patch | upstream, unchanged | termux-app: multi-window support (launchMode standard, a new-window button shown in multi-window mode) | yes; 23 hunks applied with offset, the most fragile app patch | no (no version context; offset drift) |
 | f-droid-patches/bootstrap-patches/build-bootstraps.patch | upstream, unchanged | build-bootstraps.sh: build from source for a custom prefix, a way to skip the second stage, liblzma tweak | yes: applies at pin and tip | no |
 | f-droid-patches/bootstrap-patches/build-package-support-subpackages.patch | upstream, unchanged | build-package.sh finds a package that is a subpackage of another recipe | yes: applies at pin and tip | no |
 | f-droid-patches/bootstrap-patches/docker-fixes.patch | upstream, unchanged | toolchain copied instead of mounted, no AppArmor profile, free-space.sh kept in step with the builder | yes: applies at pin and tip | no |
@@ -36,11 +36,11 @@ How it was checked:
 | f-droid-patches/bootstrap-patches/opsbook-libxslt-gnome-mirror.patch | ours | libxslt from download.gnome.org's release tarball (other bytes, other sha256, CMake forced) because gitlab.gnome.org answered 406 to the build machine | unknown: gitlab.gnome.org served the recipe's file to dev on 2026-11-29 (sha256 matched); whether it still refuses the builders is not known | YES: its context holds libxslt's VERSION 1.1.45, REVISION and SHA256 |
 | f-droid-patches/bootstrap-patches/opsbook-termux-tools-calling-user.patch | ours | termux-tools' intents go to the calling Android user (work and Knox profiles) | yes: the upstream scripts still fall back to user 0 | no: it counts the scripts it changes and stops the build when the count moves |
 | f-droid-patches/bootstrap-patches/subversion-apr.patch | upstream, unchanged | subversion: add apr-1's include path | yes: applies at pin and tip | no |
-| play-store-patches/app-patches/local-bootstraps.patch | upstream, unchanged | the Play Store app takes the bootstraps built here | not used by this build (f-droid); applies at termux-apps' tip (2 hunks with offset) | no |
+| play-store-patches/app-patches/local-bootstraps.patch | upstream, unchanged | the Play Store app embeds the bootstraps built here (its ndkBuild and its bootstrap download removed) | not used by this build (f-droid); applies at termux-apps' tip (2 hunks with offset) | no |
 | play-store-patches/bootstrap-patches/apr-util-1.6.5.patch | upstream, unchanged | apr-util 1.6.3 -> 1.6.5 | not used here; FAILS at termux-play-store's tip | YES (version, revision, sha256) |
 | play-store-patches/bootstrap-patches/apt-gitlab-mirror.patch | upstream, unchanged | apt from salsa.debian.org instead of deb.debian.org | not used here; FAILS at the tip | YES (version, url, sha256) |
 | play-store-patches/bootstrap-patches/bash-hostbuild.patch | upstream, unchanged | bash's build tools compiled with clang (GCC 15) | no: already in termux-play-store's tip (reported as previously applied) | no |
-| play-store-patches/bootstrap-patches/build-bootstraps.patch | upstream, unchanged | generate-bootstraps.sh changes for the generator | not used here; applies at the tip (1 hunk with offset) | no |
+| play-store-patches/bootstrap-patches/build-bootstraps.patch | upstream, unchanged | generate-bootstraps.sh: termux-x11-nightly accepted as a package, control.tar.gz read when control.tar.xz is absent, the zip step changed | not used here; applies at the tip (1 hunk with offset) | no |
 | play-store-patches/bootstrap-patches/build-package-support-subpackages.patch | upstream, unchanged | as the f-droid one | not used here; applies (1 hunk with offset) | no |
 | play-store-patches/bootstrap-patches/docker-fixes.patch | upstream, unchanged | as the f-droid one, for toolchain 29 | not used here; FAILS at the tip (termux_setup_toolchain_29.sh is gone, free-space.sh hunk rejected) | no (the file moved) |
 | play-store-patches/bootstrap-patches/enable-root-and-x11-packages.patch | upstream, unchanged | generate-bootstraps.sh also looks in root-packages and x11-packages | not used here; applies at the tip | no |
@@ -49,14 +49,14 @@ How it was checked:
 | play-store-patches/bootstrap-patches/name-change-helper.patch | upstream, unchanged | as the f-droid one | not used here; applies (2 hunks with offset) | no |
 | play-store-patches/bootstrap-patches/opengl-actual-package.patch | upstream, unchanged | as the f-droid one | not used here; applies | no |
 | play-store-patches/bootstrap-patches/tar-autoreconf.patch | upstream, unchanged | tar: autoreconf before configure, revision 3 | no: already in the tip (previously applied) | YES (version, revision, url) |
-| play-store-patches/bootstrap-patches/termux_download_ubuntu_packages.patch | upstream, unchanged | the Ubuntu helper moves to 26.04 and libxml2's doxygen dependencies | no: already in the tip (previously applied) | YES (libxml2 revision) |
+| play-store-patches/bootstrap-patches/termux_download_ubuntu_packages.patch | upstream, unchanged | the Ubuntu helper moves to 26.04 and libxml2's doxygen dependencies | no for its script hunks (already in the tip, previously applied); its libxml2 hunk is rejected at the tip | YES (libxml2 revision) |
 | play-store-patches/bootstrap-patches/valac-depend-gir.patch | upstream, unchanged | valac depends on gobject-introspection and graphviz | not used here; applies (1 hunk with offset) | yes: its context holds vala's sha256 |
 | plugins/gradle-project/f-droid-patches/bootstrap-patches/disable-mirrors.patch | upstream, unchanged | the gradle-project plugin: termux-tools without its mirror lists | not used here (no --plugin); applies at pin and tip | no |
 | plugins/gradle-project/f-droid-patches/bootstrap-patches/openjdk-minimal-bootstrap.patch | upstream, unchanged | the gradle-project plugin: a minimal bootstrap around openjdk | not used here; applies at pin and tip | no |
 
 Counts: 34 patch files. 31 are upstream termux-generator's, unchanged, and 3 are ours. Of the 31, the 18 play-store
-and plugin files are not applied by this build. 3 are already in their target (play-store: bash-hostbuild,
-tar-autoreconf, termux_download_ubuntu_packages), and 5 more fail at termux-play-store's tip. 8 carry version
+and plugin files are not applied by this build. 3 are wholly or partly in their target already (play-store:
+bash-hostbuild, tar-autoreconf, and termux_download_ubuntu_packages' script hunks), and 5 more fail at termux-play-store's tip. 8 carry version
 context: 1 of ours (libxslt) and 7 play-store. Every f-droid patch applies at both the pin and the tip.
 
 Dropped in this branch (both ours, replaced by opsbook-download-fallback.patch):

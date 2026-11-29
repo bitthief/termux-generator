@@ -18,8 +18,9 @@
 # 'tip'. The verified source downloads are kept in GitHub's cache between runs (content-addressed by sha256, each file
 # used only where a recipe names that sha256, so an old or foreign entry can only miss, never change a build): restored
 # from the newest entry of the same pin and patch set, else of the same pin, else any; saved under a new key after
-# every run that added a file, failed or not; files not refreshed for 45 days are dropped before the save. termux-packages
-# has no ccache support (its toolchain setup sets CC itself), make runs at nproc already, and the builder image is
+# every run that added a file, failed or not (what the build left in its tree is collected even when the job was
+# stopped mid-step). Nothing expires by itself: entries grow by the sources a new pin brings; to start empty, bump
+# the keys' v1 (B's workflow replaces this one). termux-packages has no ccache support (its toolchain setup sets CC itself), make runs at nproc already, and the builder image is
 # pulled once per job, so the sources are the one thing worth caching here.
 name: opsbook profile build check
 
@@ -141,8 +142,11 @@ jobs:
           d="$RUNNER_TEMP/opsbook-source-cache"; mkdir -p "$d"
           # the build never started (an earlier step failed): nothing to save
           [ -f "$RUNNER_TEMP/source-cache-before" ] || { echo "new=0" >> "$GITHUB_OUTPUT"; exit 0; }
-          # a file the build fetched again (dropped earlier, or new) carries a fresh time; one unused for 45 days goes
-          find "$d" -maxdepth 1 -type f -mtime +45 -print -delete | sed 's/^/expired: /'
+          # what the build stored in its tree and opsbook-build.sh did not copy out yet (the job stopped or timed out mid-step)
+          for f in "$GITHUB_WORKSPACE"/termux-packages-main/opsbook-source-cache/by-sha256/*; do
+            b="${f##*/}"
+            if [ -f "$f" ] && [[ "$b" =~ ^[0-9a-f]{64}$ ]] && [ ! -e "$d/$b" ]; then cp "$f" "$d/.$b.part" && mv -f "$d/.$b.part" "$d/$b"; fi
+          done
           before="$(cat "$RUNNER_TEMP/source-cache-before" 2>/dev/null || echo 0)"
           now="$(find "$d" -maxdepth 1 -type f | wc -l)"
           new="$(find "$d" -maxdepth 1 -type f -newer "$RUNNER_TEMP/source-cache-before" | wc -l)"

@@ -531,7 +531,7 @@ harvest_sources() {
             if cp "$f" "$SOURCE_CACHE_DIR/.$b.part" && mv -f "$SOURCE_CACHE_DIR/.$b.part" "$SOURCE_CACHE_DIR/$b"; then n=$((n + 1)); fi
         fi
     done
-    echo "  [INFO] source cache: $n new file(s) kept in $SOURCE_CACHE_DIR"
+    if [ "$n" -gt 0 ]; then echo "  [INFO] source cache: $n new file(s) kept in $SOURCE_CACHE_DIR"; fi
 }
 
 # The debs the bootstrap build left, then --packages one by one in the profile's container (dependencies are
@@ -560,8 +560,9 @@ build_packages() { # build_packages <profile> <dir>
         set -e
         if [ "$rc" -eq 0 ]; then echo "$pkg ok $(( $(date +%s) - start ))s" >> "$dir/PACKAGES"; okc=$((okc + 1))
         else echo "$pkg FAILED exit $rc $(( $(date +%s) - start ))s" >> "$dir/PACKAGES"; failc=$((failc + 1)); fi
-        # keep what this one produced even if a later package fills the disk
+        # keep what this one produced even if a later package fills the disk (or the job is stopped)
         find "$REPO/termux-packages-main/output" -maxdepth 1 -name '*.deb' -type f -newer "$dir/PACKAGES.start" -exec cp -p {} "$dir/debs/" \; 2>/dev/null || true
+        harvest_sources
     done
     if [ "$failc" -eq 0 ] && [ "$skipc" -eq 0 ]; then echo "  [PASS] $p: $okc package(s) built after the bootstrap"
     else echo "  [WARN] $p: packages - $okc built, $failc failed, $skipc skipped for space ($dir/PACKAGES, logs in $dir/packages)"; PACKAGE_WARNS=$((PACKAGE_WARNS + failc + skipc)); fi
@@ -652,7 +653,7 @@ for p in "${PROFILES[@]}"; do
             # a profile whose APK or bootstrap read-back failed gets no repository: nothing to sign, nothing to publish
             echo "  [FAIL] $p: no repository laid out and no further packages built - a check above failed (the debs are kept in $dir/debs)"
         else
-            if [ "${#EXTRA_PACKAGES[@]}" -gt 0 ]; then build_packages "$p" "$dir"; harvest_sources; fi
+            if [ "${#EXTRA_PACKAGES[@]}" -gt 0 ]; then build_packages "$p" "$dir"; fi
             if ! make_repo "$p" "$name" "$dir"; then TOTAL_BAD=$((TOTAL_BAD + 1)); fi
         fi
     fi
