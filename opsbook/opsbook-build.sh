@@ -519,16 +519,36 @@ check_bootstrap_repo() { # check_bootstrap_repo <profile> <main apk> <asset> <di
     return "$bad"
 }
 
-# --source-cache-dir: what the build verified and stored under termux-packages-main/opsbook-source-cache/by-sha256
-# (opsbook-download-fallback.patch) is copied out after every step that downloads, failed or not, before the next
-# build-termux.sh removes the tree; only names that are a sha256, only files the folder does not hold yet.
-harvest_sources() {
+# After every step that downloads, failed or not, before the next build-termux.sh removes the tree:
+# - BUILDINFO gets one line per source the build fetched, naming who supplied it (opsbook-download-fallback.patch
+#   writes termux-packages-main/opsbook-source-cache/sources.log; lines not of its shape are skipped);
+# - --source-cache-dir: what the build verified and stored under opsbook-source-cache/by-sha256 is copied out:
+#   regular files only (never a symlink), named by a sha256 they hash to, not over a file the folder already keeps.
+SOURCES_SEEN=0
+harvest_sources() { # harvest_sources <profile>
+    local p="$1" f b n=0 line i=0 log="$REPO/termux-packages-main/opsbook-source-cache/sources.log"
+    if [ -f "$log" ] && [ ! -L "$log" ]; then
+        while IFS= read -r line; do
+            i=$((i + 1))
+            [ "$i" -gt "$SOURCES_SEEN" ] || continue
+            if [[ "$line" =~ ^[0-9a-f]{64}\ [A-Za-z0-9._+~-]+\ (present|cache|mirror|origin|debian)\ ([A-Za-z0-9.-]+|-)$ ]]; then
+                echo "$p.source: $line" >> "$BUILDINFO"
+            fi
+        done < "$log"
+        SOURCES_SEEN="$i"
+    fi
     [ -n "$SOURCE_CACHE_DIR" ] || return 0
-    local f b n=0
     for f in "$REPO/termux-packages-main/opsbook-source-cache/by-sha256"/*; do
         b="${f##*/}"
-        if [ -f "$f" ] && [[ "$b" =~ ^[0-9a-f]{64}$ ]] && [ ! -e "$SOURCE_CACHE_DIR/$b" ]; then
-            if cp "$f" "$SOURCE_CACHE_DIR/.$b.part" && mv -f "$SOURCE_CACHE_DIR/.$b.part" "$SOURCE_CACHE_DIR/$b"; then n=$((n + 1)); fi
+        if [ -f "$f" ] && [ ! -L "$f" ] && [[ "$b" =~ ^[0-9a-f]{64}$ ]] \
+            && { [ ! -e "$SOURCE_CACHE_DIR/$b" ] || [ -L "$SOURCE_CACHE_DIR/$b" ]; }; then
+            cp "$f" "$SOURCE_CACHE_DIR/.$b.part" || continue
+            if [ "$(sha256sum "$SOURCE_CACHE_DIR/.$b.part" | cut -d' ' -f1)" = "$b" ]; then
+                rm -f "$SOURCE_CACHE_DIR/$b"
+                if mv -f "$SOURCE_CACHE_DIR/.$b.part" "$SOURCE_CACHE_DIR/$b"; then n=$((n + 1)); fi
+            else
+                rm -f "$SOURCE_CACHE_DIR/.$b.part"
+            fi
         fi
     done
     if [ "$n" -gt 0 ]; then echo "  [INFO] source cache: $n new file(s) kept in $SOURCE_CACHE_DIR"; fi
@@ -562,7 +582,7 @@ build_packages() { # build_packages <profile> <dir>
         else echo "$pkg FAILED exit $rc $(( $(date +%s) - start ))s" >> "$dir/PACKAGES"; failc=$((failc + 1)); fi
         # keep what this one produced even if a later package fills the disk (or the job is stopped)
         find "$REPO/termux-packages-main/output" -maxdepth 1 -name '*.deb' -type f -newer "$dir/PACKAGES.start" -exec cp -p {} "$dir/debs/" \; 2>/dev/null || true
-        harvest_sources
+        harvest_sources "$p"
     done
     if [ "$failc" -eq 0 ] && [ "$skipc" -eq 0 ]; then echo "  [PASS] $p: $okc package(s) built after the bootstrap"
     else echo "  [WARN] $p: packages - $okc built, $failc failed, $skipc skipped for space ($dir/PACKAGES, logs in $dir/packages)"; PACKAGE_WARNS=$((PACKAGE_WARNS + failc + skipc)); fi
@@ -601,6 +621,7 @@ for p in "${PROFILES[@]}"; do
     start=$(date +%s)
     set +e
     : > "$dir/PACKAGES.start"
+    SOURCES_SEEN=0   # build-termux.sh starts a new tree, and a new sources.log, for every profile
     (
         cd "$REPO"
         build_args "$p"
@@ -612,7 +633,7 @@ for p in "${PROFILES[@]}"; do
     rc=$?
     set -e
     end=$(date +%s)
-    harvest_sources
+    harvest_sources "$p"
     # both profiles from the same recipes: the second is pinned to what the first one got
     if [ -z "$PIN" ] && [ "$rc" -eq 0 ]; then
         got="$(git -C "$REPO/termux-packages-main" rev-parse HEAD 2>/dev/null || true)"

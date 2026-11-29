@@ -1,5 +1,5 @@
 # opsbook: a BUILD CHECK of one profile's Termux and its package repository on a GitHub runner (opsbook/README.md,
-# "The profiles' own package repository"). NOT RUN YET - written from the local build.
+# "The profiles' own package repository").
 #
 # Its output is never signed and never published: it carries no build provenance attestation and is not
 # opsbook-build.yml, the one workflow opsbook-repo-verify.sh accepts, and opsbook-repo-sign.sh signs only beside the
@@ -15,13 +15,19 @@
 # upload-artifact v4.6.2, cache/restore and cache/save v5.1.0); a newer one is a reviewed change of those lines.
 #
 # termux-packages is built at the commit in opsbook/termux-packages.pin unless the input names another commit or
-# 'tip'. The verified source downloads are kept in GitHub's cache between runs (content-addressed by sha256, each file
-# used only where a recipe names that sha256, so an old or foreign entry can only miss, never change a build): restored
-# from the newest entry of the same pin and patch set, else of the same pin, else any; saved under a new key after
-# every run that added a file, failed or not (what the build left in its tree is collected even when the job was
-# stopped mid-step). Nothing expires by itself: entries grow by the sources a new pin brings; to start empty, bump
-# the keys' v1 (B's workflow replaces this one). termux-packages has no ccache support (its toolchain setup sets CC itself), make runs at nproc already, and the builder image is
-# pulled once per job, so the sources are the one thing worth caching here.
+# 'tip'. The verified source downloads are kept in GitHub's cache between runs, named by their sha256. A cache entry is
+# a tar that actions/cache unpacks with absolute paths, so an entry saved by an earlier run whose build code was
+# compromised (a 'tip' run, or the unpinned app repos' gradle code) could hold anything, not only misses. Hence: an
+# entry is saved only by a run at the committed pin or an explicit commit, never by a 'tip' run; it is restored
+# outside the checkout (into RUNNER_TEMP), from the same pin and patch set, else the same pin, never another pin's;
+# after the restore every file must be a regular file whose name is its own sha256 (anything else is deleted) and the
+# checkout must be exactly as before the restore, or the job stops; the build hashes each file again before it uses
+# it. A new entry is saved after every run that added a file, failed or not, and what the build left in its tree when
+# the job was stopped mid-step is collected too (unproven until a stopped run shows it). GitHub removes an entry not
+# used for 7 days and evicts the least recently used ones beyond the repository's cache quota (10 GB by default); to
+# start empty sooner, bump the keys' v1. termux-packages has no ccache support (its toolchain setup sets CC itself),
+# make runs at nproc already, and the builder image is pulled once per job, so the sources are the one thing worth
+# caching here. B's signing job must not restore this cache, or must validate it exactly so.
 name: opsbook profile build check
 
 on:
@@ -85,39 +91,89 @@ jobs:
             > "$RUNNER_TEMP/disk-samples.txt" 2>/dev/null &
           echo $! > "$RUNNER_TEMP/sampler.pid"
           date -u +%s > "$RUNNER_TEMP/build-start"
+      - name: The pin and the source cache key
+        id: srckey
+        run: |
+          # the committed pin must be a commit; 'tip' only from the input, as opsbook-build.sh resolves it
+          if [ -z "$PIN" ]; then
+            pin="$(tr -d '[:space:]' < opsbook/termux-packages.pin)"
+            [[ "$pin" =~ ^[0-9a-f]{40}$ ]] || { echo "opsbook/termux-packages.pin must hold one full commit id"; exit 1; }
+          else
+            pin="$PIN"
+            [[ "$pin" =~ ^([0-9a-f]{40}|tip)$ ]] || { echo "the termux-packages-commit input is neither a full commit id nor 'tip'"; exit 1; }
+          fi
+          # the patch set as committed (its blob ids), fixed before anything runs
+          pset="$(git ls-files -s f-droid-patches scripts build-termux.sh opsbook/packages.list | sha256sum | cut -c1-16)"
+          {
+            echo "pin=$pin"
+            echo "prefix=opsbook-src-v1-$pin-$pset-"
+            echo "pinprefix=opsbook-src-v1-$pin-"
+            echo "key=opsbook-src-v1-$pin-$pset-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+            if [ "$pin" = tip ]; then echo "save=no"; else echo "save=yes"; fi
+          } >> "$GITHUB_OUTPUT"
       - name: Tests
+        env:
+          TP_PIN: ${{ steps.srckey.outputs.pin }}
         run: |
           bash opsbook/test-key-only-sshd.sh
           bash opsbook/test-calling-user.sh
           bash opsbook/test-own-repo.sh
-          bash opsbook/test-download-fallback.sh
-      - name: Source cache key
-        id: srckey
+          # the download wrapper against upstream's own termux_download.sh at the pin: the termux-packages clone does
+          # not exist yet (build-termux.sh makes it inside the Build step), so that one file is fetched by commit;
+          # without it, against the test's stand-in
+          ref="$TP_PIN"; [ "$ref" != tip ] || ref=master
+          mkdir -p "$RUNNER_TEMP/tp-src/scripts/build"
+          if curl -fsSL --retry 3 -o "$RUNNER_TEMP/tp-src/scripts/build/termux_download.sh" \
+              "https://raw.githubusercontent.com/termux/termux-packages/$ref/scripts/build/termux_download.sh"; then
+            TERMUX_PACKAGES_SRC="$RUNNER_TEMP/tp-src" bash opsbook/test-download-fallback.sh
+          else
+            echo "upstream's termux_download.sh at $ref could not be fetched: the stand-in only"
+            bash opsbook/test-download-fallback.sh
+          fi
+      - name: Record the checkout before the cache restore
         run: |
-          if [ -z "$PIN" ]; then pin="$(tr -d '[:space:]' < opsbook/termux-packages.pin)"; else pin="$PIN"; fi
-          [[ "$pin" =~ ^([0-9a-f]{40}|tip)$ ]] || { echo "the termux-packages commit is neither a full commit id nor 'tip'"; exit 1; }
-          echo "pin=$pin" >> "$GITHUB_OUTPUT"
-          mkdir -p "$RUNNER_TEMP/opsbook-source-cache"
+          git status --porcelain --untracked-files=all --ignored > "$RUNNER_TEMP/tree-before"
+          git rev-parse HEAD > "$RUNNER_TEMP/head-before"
+          mkdir -p "$RUNNER_TEMP/opsbook-src"
       - name: Restore the source cache
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
-          path: ${{ runner.temp }}/opsbook-source-cache
-          key: opsbook-src-v1-${{ steps.srckey.outputs.pin }}-${{ hashFiles('f-droid-patches/**', 'scripts/**', 'build-termux.sh', 'opsbook/packages.list') }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/opsbook-src
+          key: ${{ steps.srckey.outputs.key }}
           restore-keys: |
-            opsbook-src-v1-${{ steps.srckey.outputs.pin }}-${{ hashFiles('f-droid-patches/**', 'scripts/**', 'build-termux.sh', 'opsbook/packages.list') }}-
-            opsbook-src-v1-${{ steps.srckey.outputs.pin }}-
-            opsbook-src-v1-
-      - name: Count the restored sources
+            ${{ steps.srckey.outputs.prefix }}
+            ${{ steps.srckey.outputs.pinprefix }}
+      - name: Check the checkout and the restored sources
         run: |
-          find "$RUNNER_TEMP/opsbook-source-cache" -maxdepth 1 -type f | wc -l > "$RUNNER_TEMP/source-cache-before"
-          echo "restored: $(cat "$RUNNER_TEMP/source-cache-before") file(s), $(du -sh "$RUNNER_TEMP/opsbook-source-cache" | cut -f1)"
+          # the restore must not have touched the checkout
+          git status --porcelain --untracked-files=all --ignored > "$RUNNER_TEMP/tree-after"
+          if ! cmp -s "$RUNNER_TEMP/tree-before" "$RUNNER_TEMP/tree-after" \
+              || [ "$(git rev-parse HEAD)" != "$(cat "$RUNNER_TEMP/head-before")" ] || ! git diff --quiet HEAD; then
+            echo "the cache restore changed the checkout - stopping"
+            diff "$RUNNER_TEMP/tree-before" "$RUNNER_TEMP/tree-after" || true
+            exit 1
+          fi
+          d="$RUNNER_TEMP/opsbook-src"
+          if [ -L "$d" ] || [ ! -d "$d" ]; then echo "$d is not a plain folder after the restore - stopping"; exit 1; fi
+          # keep only regular files named by the sha256 they hash to
+          kept=0; dropped=0
+          while IFS= read -r -d '' f; do
+            b="${f##*/}"
+            if [ -f "$f" ] && [ ! -L "$f" ] && [[ "$b" =~ ^[0-9a-f]{64}$ ]] && [ "$(sha256sum "$f" | cut -d' ' -f1)" = "$b" ]; then
+              kept=$((kept + 1))
+            else
+              rm -rf -- "$f"; dropped=$((dropped + 1))
+            fi
+          done < <(find "$d" -mindepth 1 -maxdepth 1 -print0)
+          echo "restored: $kept file(s) kept, $dropped dropped, $(du -sh "$d" | cut -f1)"
+          echo "$kept" > "$RUNNER_TEMP/source-cache-before"
       - name: Build
         run: |
           args=(--authorized-key "$RUNNER_TEMP/authorized.pub" --only "$PROFILE" --out "$GITHUB_WORKSPACE/opsbook-out/ci"
                 --min-free-gib 10 --repo-url-base "$OPSBOOK_REPO_URL_BASE" --repo-key "$GITHUB_WORKSPACE/opsbook/repo-key.gpg"
                 --island-user "$OPSBOOK_ISLAND_USER" --knox-user "$OPSBOOK_KNOX_USER"
                 --island-port "$OPSBOOK_ISLAND_PORT" --knox-port "$OPSBOOK_KNOX_PORT"
-                --source-cache-dir "$RUNNER_TEMP/opsbook-source-cache")
+                --source-cache-dir "$RUNNER_TEMP/opsbook-src")
           if [ -n "$PIN" ]; then args+=(--termux-packages-commit "$PIN"); fi
           if [ "$WITH_PACKAGES" = "true" ]; then args+=(--packages opsbook/packages.list --packages-min-free-gib 4); fi
           opsbook/opsbook-build.sh "${args[@]}"
@@ -135,29 +191,6 @@ jobs:
             echo "least_avail_bytes $(awk 'NR==1{m=$3} $3<m{m=$3} END{print m+0}' "$f" 2>/dev/null)"
             echo "nproc $(nproc)"
           } | tee opsbook-out/ci/MEASUREMENT
-      - name: Prepare the source cache for saving
-        id: srcsave
-        if: always()
-        run: |
-          d="$RUNNER_TEMP/opsbook-source-cache"; mkdir -p "$d"
-          # the build never started (an earlier step failed): nothing to save
-          [ -f "$RUNNER_TEMP/source-cache-before" ] || { echo "new=0" >> "$GITHUB_OUTPUT"; exit 0; }
-          # what the build stored in its tree and opsbook-build.sh did not copy out yet (the job stopped or timed out mid-step)
-          for f in "$GITHUB_WORKSPACE"/termux-packages-main/opsbook-source-cache/by-sha256/*; do
-            b="${f##*/}"
-            if [ -f "$f" ] && [[ "$b" =~ ^[0-9a-f]{64}$ ]] && [ ! -e "$d/$b" ]; then cp "$f" "$d/.$b.part" && mv -f "$d/.$b.part" "$d/$b"; fi
-          done
-          before="$(cat "$RUNNER_TEMP/source-cache-before" 2>/dev/null || echo 0)"
-          now="$(find "$d" -maxdepth 1 -type f | wc -l)"
-          new="$(find "$d" -maxdepth 1 -type f -newer "$RUNNER_TEMP/source-cache-before" | wc -l)"
-          echo "source cache: $before restored, $new new, $now kept, $(du -sh "$d" | cut -f1)"
-          echo "new=$new" >> "$GITHUB_OUTPUT"
-      - name: Save the source cache
-        if: always() && steps.srcsave.outputs.new != '0' && steps.srcsave.outputs.new != ''
-        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
-        with:
-          path: ${{ runner.temp }}/opsbook-source-cache
-          key: opsbook-src-v1-${{ steps.srckey.outputs.pin }}-${{ hashFiles('f-droid-patches/**', 'scripts/**', 'build-termux.sh', 'opsbook/packages.list') }}-${{ github.run_id }}
       - name: Sums
         if: always()
         run: |
@@ -172,3 +205,31 @@ jobs:
             opsbook-out/ci
             !opsbook-out/ci/*/bootstrap
           retention-days: 7
+      - name: Prepare the source cache for saving
+        id: srcsave
+        if: always()
+        run: |
+          d="$RUNNER_TEMP/opsbook-src"
+          # the build never started (an earlier step failed): nothing to save
+          if [ ! -f "$RUNNER_TEMP/source-cache-before" ] || [ ! -d "$d" ] || [ -L "$d" ]; then echo "new=0" >> "$GITHUB_OUTPUT"; exit 0; fi
+          # what the build stored in its tree and opsbook-build.sh did not copy out yet (the job stopped mid-step):
+          # regular files only, kept when they hash to their name
+          for f in "$GITHUB_WORKSPACE"/termux-packages-main/opsbook-source-cache/by-sha256/*; do
+            b="${f##*/}"
+            if [ -f "$f" ] && [ ! -L "$f" ] && [[ "$b" =~ ^[0-9a-f]{64}$ ]] && [ ! -e "$d/$b" ]; then
+              cp "$f" "$d/.$b.part" || continue
+              if [ "$(sha256sum "$d/.$b.part" | cut -d' ' -f1)" = "$b" ]; then mv -f "$d/.$b.part" "$d/$b"; else rm -f "$d/.$b.part"; fi
+            fi
+          done
+          find "$d" -mindepth 1 -maxdepth 1 ! -type f -exec rm -rf -- {} +
+          before="$(cat "$RUNNER_TEMP/source-cache-before")"
+          now="$(find "$d" -maxdepth 1 -type f | wc -l)"
+          new="$(find "$d" -maxdepth 1 -type f -newer "$RUNNER_TEMP/source-cache-before" | wc -l)"
+          echo "source cache: $before restored, $new new, $now kept, $(du -sh "$d" | cut -f1)"
+          echo "new=$new" >> "$GITHUB_OUTPUT"
+      - name: Save the source cache (never from a 'tip' run)
+        if: always() && steps.srckey.outputs.save == 'yes' && steps.srcsave.outputs.new != '0' && steps.srcsave.outputs.new != ''
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ runner.temp }}/opsbook-src
+          key: ${{ steps.srckey.outputs.key }}

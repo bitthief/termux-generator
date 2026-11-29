@@ -28,22 +28,33 @@ pinned to 1.1.45, so a libxslt bump upstream makes `patch` reject it - refresh t
 **Downloads.** `opsbook-download-fallback.patch` wraps upstream's termux_download (its body stays upstream's; the
 patch is one insert-only hunk against the file's last lines, so a recipe bump never touches it). For a source with a
 sha256 it tries, in order: the file already at the destination; the local source cache - `opsbook/source-cache/`
-(git-ignored, files named as the upstream URL's last segment, kept by hand) and `by-sha256/` (below); same-file
-mirrors for origins that refuse or reset the builders (downloads.apache.org -> archive.apache.org/dist,
-download.savannah -> the csclub nongnu mirror and download-mirror.savannah.gnu.org, ftp.gnu.org -> mirrors.kernel.org,
-ftp.openbsd.org -> cdn.openbsd.org, invisible-mirror.net <-> invisible-island.net); the origin; Debian's pool
-(`<name>_<version>.orig.tar.*`, byte for byte upstream's tarball for most packages - dialog's is). Every candidate
-goes through upstream's download and checksum check, so nothing but the recipe's exact bytes is ever used. A
-candidate that answers with other bytes (a transfer cut short, a page served to a datacentre address instead of the
-file) gets up to five rounds 30 s apart; one that fails outright has had upstream's retries. Without a sha256 the
-origin alone is tried, as upstream does. The build machine keeps `apt-2.8.4.tar.bz2` in `opsbook/source-cache/`
-(sha256 13b4cf69…, the recipe's value) since salsa.debian.org began refusing it (HTTP/2 PROTOCOL_ERROR, November
-2026) - salsa's archive is generated, no mirror has those bytes; on another machine, put the file there first.
-BUILDINFO lists each hand-kept file with its sha256 (`source_cache:`).
+(git-ignored, files named as the upstream URL's last segment, kept by hand) and `by-sha256/` (below), each file
+copied and the copy hashed before it is used, a symlink never; then the origin and its same-file mirrors
+(downloads.apache.org -> archive.apache.org/dist, download.savannah -> the csclub nongnu mirror and
+download-mirror.savannah.gnu.org, ftp.gnu.org -> mirrors.kernel.org, ftp.openbsd.org -> cdn.openbsd.org,
+invisible-mirror.net <-> invisible-island.net) - the origin first, except the origins seen failing the builders
+(invisible-mirror.net, downloads.apache.org, download.savannah, ftp.openbsd.org), whose mirrors go first; last
+Debian's pool (`<name>_<version>.orig.tar.*`, byte for byte upstream's tarball for most packages - dialog's is).
+Every candidate goes through upstream's download and checksum check, so nothing but the recipe's exact bytes is ever
+used. A candidate that answers with other bytes (a transfer cut short, a page served to a datacentre address instead
+of the file) gets up to five rounds 30 s apart; one that fails outright has had upstream's retries. Time bound: no
+new try starts once `OPSBOOK_DOWNLOAD_BUDGET` seconds (default 1200) have passed since a source's first try (the
+builder container sees only what docker exec passes it: `TERMUX_DOCKER_EXEC_EXTRA_ARGS='--env OPSBOOK_DOWNLOAD_BUDGET=600'`
+before the build sets it); a try under way runs to upstream's curl limits (30 s to connect, retries within 120 s, a
+minute under 1 kB/s fails it, two more tries 60 s apart), so one source costs at most the budget plus one such try.
+Without a sha256 the origin alone is tried, as upstream does. The build machine keeps `apt-2.8.4.tar.bz2` in
+`opsbook/source-cache/` (sha256 13b4cf69…, the recipe's value) since salsa.debian.org began refusing it (HTTP/2
+PROTOCOL_ERROR, November 2026) - salsa's archive is generated, no mirror has those bytes; on another machine, put the
+file there first. BUILDINFO lists each hand-kept file with its sha256 (`source_cache:`) and, per profile, every
+source the build fetched with who supplied it (`<profile>.source: <sha256> <file> present|cache|mirror|origin|debian
+<host>`).
 Every verified download is also stored under `termux-packages-main/opsbook-source-cache/by-sha256/<sha256>`;
 `--source-cache-dir DIR` seeds each build from DIR and copies new files back after every step that downloads, failed
-or not (the CI keeps DIR in GitHub's cache). `opsbook/PATCHES.md` lists every patch file with its origin, purpose,
-whether it is still needed and whether a version bump breaks it.
+or not - regular files only, each kept only when it hashes to its name (the CI keeps DIR in GitHub's cache, restored
+outside the checkout and checked file by file, never saved by a 'tip' run; see the workflow's header). B's signing
+job must not restore that cache, or must validate it the same way: a cache entry is not trusted input.
+`opsbook/PATCHES.md` lists every patch file with its origin, purpose, whether it is still needed and whether a
+version bump breaks it.
 
 **Version pins.** termux-packages is built at the commit in `opsbook/termux-packages.pin` (committed; the verifier
 reads the same file) unless `--termux-packages-commit <full sha>` names another one; `--termux-packages-commit tip`

@@ -329,10 +329,17 @@ patch_bootstraps() {
             echo "[!] OPSBOOK_SOURCE_CACHE_DIR must be an existing folder given by its absolute path."
             exit 2
         fi
-        local cached
+        # a regular file (never a symlink) whose name is its own sha256; anything else stays behind
+        local cached seed="termux-packages-main/opsbook-source-cache/by-sha256"
         for cached in "$OPSBOOK_SOURCE_CACHE_DIR"/*; do
-            if [ -f "$cached" ] && [[ "${cached##*/}" =~ ^[0-9a-f]{64}$ ]]; then
-                cp -p "$cached" termux-packages-main/opsbook-source-cache/by-sha256/
+            if [ -f "$cached" ] && [ ! -L "$cached" ] && [[ "${cached##*/}" =~ ^[0-9a-f]{64}$ ]]; then
+                cp -p "$cached" "$seed/.${cached##*/}.part"
+                if [ "$(sha256sum "$seed/.${cached##*/}.part" | cut -d' ' -f1)" == "${cached##*/}" ]; then
+                    mv -f "$seed/.${cached##*/}.part" "$seed/${cached##*/}"
+                else
+                    rm -f "$seed/.${cached##*/}.part"
+                    echo "[*] opsbook source cache: ${cached##*/} does not hash to its name, not used"
+                fi
             fi
         done
         echo "[*] opsbook source cache: $(find termux-packages-main/opsbook-source-cache/by-sha256 -type f | wc -l) file(s) from $OPSBOOK_SOURCE_CACHE_DIR"
