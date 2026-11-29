@@ -22,7 +22,8 @@
 # outside the checkout (into RUNNER_TEMP), from the same pin and patch set, else the same pin, never another pin's;
 # after the restore every file must be a regular file whose name is its own sha256 (anything else is deleted) and the
 # checkout must be exactly as before the restore, or the job stops; the build hashes each file again before it uses
-# it. A new entry is saved after every run that added a file, failed or not, and what the build left in its tree when
+# it. Those checks cover the checkout and the cache folder only: a crafted tar could still write elsewhere the runner
+# user can (its tools, HOME), which is why a 'tip' run, the one that runs unpinned code, never saves an entry. A new entry is saved after every run that added a file, failed or not, and what the build left in its tree when
 # the job was stopped mid-step is collected too (unproven until a stopped run shows it). GitHub removes an entry not
 # used for 7 days and evicts the least recently used ones beyond the repository's cache quota (10 GB by default); to
 # start empty sooner, bump the keys' v1. termux-packages has no ccache support (its toolchain setup sets CC itself),
@@ -76,7 +77,6 @@ jobs:
             test -n "${!v}" || { echo "the repository variable $v is empty"; exit 1; }
           done
           test -s opsbook/repo-key.gpg || { echo "opsbook/repo-key.gpg (the repository key's public half) is not committed"; exit 1; }
-          printf '%s\n' "$OPSBOOK_AUTHORIZED_KEY" > "$RUNNER_TEMP/authorized.pub"
       - name: Free disk (the Android SDK and the JDK stay)
         run: |
           df -B1 --output=avail,used / | tail -n 1 | sed 's/^/before-free /' | tee "$RUNNER_TEMP/disk-free.txt"
@@ -169,6 +169,8 @@ jobs:
           echo "$kept" > "$RUNNER_TEMP/source-cache-before"
       - name: Build
         run: |
+          # written after the cache restore, so no restored entry can have planted it
+          printf '%s\n' "$OPSBOOK_AUTHORIZED_KEY" > "$RUNNER_TEMP/authorized.pub"
           args=(--authorized-key "$RUNNER_TEMP/authorized.pub" --only "$PROFILE" --out "$GITHUB_WORKSPACE/opsbook-out/ci"
                 --min-free-gib 10 --repo-url-base "$OPSBOOK_REPO_URL_BASE" --repo-key "$GITHUB_WORKSPACE/opsbook/repo-key.gpg"
                 --island-user "$OPSBOOK_ISLAND_USER" --knox-user "$OPSBOOK_KNOX_USER"

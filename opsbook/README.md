@@ -40,7 +40,8 @@ used. A candidate that answers with other bytes (a transfer cut short, a page se
 of the file) gets up to five rounds 30 s apart; one that fails outright has had upstream's retries. Time bound: no
 new try starts once `OPSBOOK_DOWNLOAD_BUDGET` seconds (default 1200) have passed since a source's first try (the
 builder container sees only what docker exec passes it: `TERMUX_DOCKER_EXEC_EXTRA_ARGS='--env OPSBOOK_DOWNLOAD_BUDGET=600'`
-before the build sets it); a try under way runs to upstream's curl limits (30 s to connect, retries within 120 s, a
+exported before the build sets it - the generator calls upstream's scripts/run-docker.sh, which adds it to docker
+exec); a try under way runs to upstream's curl limits (30 s to connect, retries within 120 s, a
 minute under 1 kB/s fails it, two more tries 60 s apart), so one source costs at most the budget plus one such try.
 Without a sha256 the origin alone is tried, as upstream does. The build machine keeps `apt-2.8.4.tar.bz2` in
 `opsbook/source-cache/` (sha256 13b4cf69…, the recipe's value) since salsa.debian.org began refusing it (HTTP/2
