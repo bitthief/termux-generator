@@ -32,7 +32,7 @@ jobs:
       TERMUX_TOOLS_SHA256: 1ae29b1b875d95cc626dae323b45a2ace759969862d96094b2fa6d13bffe20d2
     steps:
       - name: Clone repository
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
