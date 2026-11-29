@@ -314,12 +314,28 @@ patch_bootstraps() {
 
 	echo "TERMUX_APP__USER_PATH=$TERMUX_APP__USER_PATH" >> termux-packages-main/scripts/properties.sh
 
-    # opsbook: sources an origin will not serve reliably, kept locally by their upstream file name; termux_download
-    # (opsbook-download-checksum-retry.patch) takes one only when the recipe's sha256 matches. Copied after both
-    # renames so their sed never touches a cached file; regular files only (a subfolder is ignored).
+    # opsbook: the source cache termux_download (opsbook-download-fallback.patch) reads before any download, each file
+    # taken only when the recipe's sha256 matches. opsbook/source-cache holds sources an origin will not serve
+    # reliably, kept by hand under their upstream file name; by-sha256/ is filled by the build itself (every verified
+    # download is stored there under its sha256) and seeded from OPSBOOK_SOURCE_CACHE_DIR, where opsbook-build.sh
+    # keeps it between builds (the CI restores it from its cache). Copied after both renames so their sed never
+    # touches a cached file; regular files only (a subfolder is ignored).
+    mkdir -p termux-packages-main/opsbook-source-cache/by-sha256
     if [ -d opsbook/source-cache ]; then
-        mkdir -p termux-packages-main/opsbook-source-cache
         find opsbook/source-cache -maxdepth 1 -type f -exec cp -p {} termux-packages-main/opsbook-source-cache/ \;
+    fi
+    if [ -n "${OPSBOOK_SOURCE_CACHE_DIR:-}" ]; then
+        if [[ "$OPSBOOK_SOURCE_CACHE_DIR" != /* ]] || [ ! -d "$OPSBOOK_SOURCE_CACHE_DIR" ]; then
+            echo "[!] OPSBOOK_SOURCE_CACHE_DIR must be an existing folder given by its absolute path."
+            exit 2
+        fi
+        local cached
+        for cached in "$OPSBOOK_SOURCE_CACHE_DIR"/*; do
+            if [ -f "$cached" ] && [[ "${cached##*/}" =~ ^[0-9a-f]{64}$ ]]; then
+                cp -p "$cached" termux-packages-main/opsbook-source-cache/by-sha256/
+            fi
+        done
+        echo "[*] opsbook source cache: $(find termux-packages-main/opsbook-source-cache/by-sha256 -type f | wc -l) file(s) from $OPSBOOK_SOURCE_CACHE_DIR"
     fi
 
     opsbook_own_repo_recipes

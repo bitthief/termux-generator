@@ -11,8 +11,16 @@
 # repository key's PUBLIC half committed as opsbook/repo-key.gpg, the URL base in the variable
 # OPSBOOK_REPO_URL_BASE, the profiles' Android user ids and sshd ports in OPSBOOK_ISLAND_USER, OPSBOOK_KNOX_USER,
 # OPSBOOK_ISLAND_PORT and OPSBOOK_KNOX_PORT). No secret is read. Repository variables are not masked: the build's
-# log and its artifact show them (each package has its user path compiled in). Both actions are pinned by commit (checkout v4.3.1, upload-artifact
-# v4.6.2); a newer one is a reviewed change of these two lines.
+# log and its artifact show them (each package has its user path compiled in). Every action is pinned by commit (checkout v4.3.1,
+# upload-artifact v4.6.2, cache/restore and cache/save v5.1.0); a newer one is a reviewed change of those lines.
+#
+# termux-packages is built at the commit in opsbook/termux-packages.pin unless the input names another commit or
+# 'tip'. The verified source downloads are kept in GitHub's cache between runs (content-addressed by sha256, each file
+# used only where a recipe names that sha256, so an old or foreign entry can only miss, never change a build): restored
+# from the newest entry of the same pin and patch set, else of the same pin, else any; saved under a new key after
+# every run that added a file, failed or not; files not refreshed for 45 days are dropped before the save. termux-packages
+# has no ccache support (its toolchain setup sets CC itself), make runs at nproc already, and the builder image is
+# pulled once per job, so the sources are the one thing worth caching here.
 name: opsbook profile build check
 
 on:
@@ -24,7 +32,7 @@ on:
         type: choice
         options: [island, knox]
       termux-packages-commit:
-        description: "Pin termux-packages to this full commit id (empty: the branch tip). Use one value for both profiles."
+        description: "termux-packages commit: empty = opsbook/termux-packages.pin, 'tip' = the branch tip, else a full commit id. Use one value for both profiles."
         required: false
       packages:
         description: "Build opsbook/packages.list after the bootstrap (long: the job may reach the runner's 6 hour limit)."
@@ -81,12 +89,34 @@ jobs:
           bash opsbook/test-key-only-sshd.sh
           bash opsbook/test-calling-user.sh
           bash opsbook/test-own-repo.sh
+          bash opsbook/test-download-fallback.sh
+      - name: Source cache key
+        id: srckey
+        run: |
+          if [ -z "$PIN" ]; then pin="$(tr -d '[:space:]' < opsbook/termux-packages.pin)"; else pin="$PIN"; fi
+          [[ "$pin" =~ ^([0-9a-f]{40}|tip)$ ]] || { echo "the termux-packages commit is neither a full commit id nor 'tip'"; exit 1; }
+          echo "pin=$pin" >> "$GITHUB_OUTPUT"
+          mkdir -p "$RUNNER_TEMP/opsbook-source-cache"
+      - name: Restore the source cache
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ runner.temp }}/opsbook-source-cache
+          key: opsbook-src-v1-${{ steps.srckey.outputs.pin }}-${{ hashFiles('f-droid-patches/**', 'scripts/**', 'build-termux.sh', 'opsbook/packages.list') }}-${{ github.run_id }}
+          restore-keys: |
+            opsbook-src-v1-${{ steps.srckey.outputs.pin }}-${{ hashFiles('f-droid-patches/**', 'scripts/**', 'build-termux.sh', 'opsbook/packages.list') }}-
+            opsbook-src-v1-${{ steps.srckey.outputs.pin }}-
+            opsbook-src-v1-
+      - name: Count the restored sources
+        run: |
+          find "$RUNNER_TEMP/opsbook-source-cache" -maxdepth 1 -type f | wc -l > "$RUNNER_TEMP/source-cache-before"
+          echo "restored: $(cat "$RUNNER_TEMP/source-cache-before") file(s), $(du -sh "$RUNNER_TEMP/opsbook-source-cache" | cut -f1)"
       - name: Build
         run: |
           args=(--authorized-key "$RUNNER_TEMP/authorized.pub" --only "$PROFILE" --out "$GITHUB_WORKSPACE/opsbook-out/ci"
                 --min-free-gib 10 --repo-url-base "$OPSBOOK_REPO_URL_BASE" --repo-key "$GITHUB_WORKSPACE/opsbook/repo-key.gpg"
                 --island-user "$OPSBOOK_ISLAND_USER" --knox-user "$OPSBOOK_KNOX_USER"
-                --island-port "$OPSBOOK_ISLAND_PORT" --knox-port "$OPSBOOK_KNOX_PORT")
+                --island-port "$OPSBOOK_ISLAND_PORT" --knox-port "$OPSBOOK_KNOX_PORT"
+                --source-cache-dir "$RUNNER_TEMP/opsbook-source-cache")
           if [ -n "$PIN" ]; then args+=(--termux-packages-commit "$PIN"); fi
           if [ "$WITH_PACKAGES" = "true" ]; then args+=(--packages opsbook/packages.list --packages-min-free-gib 4); fi
           opsbook/opsbook-build.sh "${args[@]}"
@@ -104,6 +134,26 @@ jobs:
             echo "least_avail_bytes $(awk 'NR==1{m=$3} $3<m{m=$3} END{print m+0}' "$f" 2>/dev/null)"
             echo "nproc $(nproc)"
           } | tee opsbook-out/ci/MEASUREMENT
+      - name: Prepare the source cache for saving
+        id: srcsave
+        if: always()
+        run: |
+          d="$RUNNER_TEMP/opsbook-source-cache"; mkdir -p "$d"
+          # the build never started (an earlier step failed): nothing to save
+          [ -f "$RUNNER_TEMP/source-cache-before" ] || { echo "new=0" >> "$GITHUB_OUTPUT"; exit 0; }
+          # a file the build fetched again (dropped earlier, or new) carries a fresh time; one unused for 45 days goes
+          find "$d" -maxdepth 1 -type f -mtime +45 -print -delete | sed 's/^/expired: /'
+          before="$(cat "$RUNNER_TEMP/source-cache-before" 2>/dev/null || echo 0)"
+          now="$(find "$d" -maxdepth 1 -type f | wc -l)"
+          new="$(find "$d" -maxdepth 1 -type f -newer "$RUNNER_TEMP/source-cache-before" | wc -l)"
+          echo "source cache: $before restored, $new new, $now kept, $(du -sh "$d" | cut -f1)"
+          echo "new=$new" >> "$GITHUB_OUTPUT"
+      - name: Save the source cache
+        if: always() && steps.srcsave.outputs.new != '0' && steps.srcsave.outputs.new != ''
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ runner.temp }}/opsbook-source-cache
+          key: opsbook-src-v1-${{ steps.srckey.outputs.pin }}-${{ hashFiles('f-droid-patches/**', 'scripts/**', 'build-termux.sh', 'opsbook/packages.list') }}-${{ github.run_id }}
       - name: Sums
         if: always()
         run: |

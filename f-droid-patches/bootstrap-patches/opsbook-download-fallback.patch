@@ -1,0 +1,125 @@
+--- a/scripts/build/termux_download.sh
++++ b/scripts/build/termux_download.sh
+@@ -87,6 +87,122 @@
+ 	return 0
+ }
+ 
++# opsbook (termux-generator fork, f-droid-patches/bootstrap-patches/opsbook-download-fallback.patch): the function
++# above is upstream's termux_download, unchanged; it is renamed opsbook_orig_termux_download and wrapped below.
++# With a real sha256 the wrapper takes a source, in this order, from: the destination already there, the local source
++# cache (by the URL's file name, then by sha256), the same-file mirrors of opsbook_mirror_urls, the origin, Debian's
++# pool. Every candidate goes through upstream's own download and checksum check, so a mirror or a cache can only ever
++# supply the exact bytes the recipe names. Without a sha256 (SKIP_CHECKSUM, a file:// source) the origin alone is
++# tried, as upstream does. A candidate that answers with the wrong bytes (a transfer cut short, a page served instead
++# of the file) gets up to five rounds, 30 s apart; one that fails outright has had upstream's retries and gets no more.
++eval "opsbook_orig_$(declare -f termux_download)"
++
++# opsbook_mirror_urls <url>: mirrors that serve the same file under the same name, one per line, tried before the
++# origin (the origins below refuse or reset the builders' connections at times). gitlab.gnome.org is not here: its
++# archives are generated, download.gnome.org's release tarballs are other bytes.
++opsbook_mirror_urls() {
++	local url="$1"
++	if [[ "$url" =~ ^https?://downloads\.apache\.org/(.+)$ ]]; then
++		echo "https://archive.apache.org/dist/${BASH_REMATCH[1]}"
++	elif [[ "$url" =~ ^https?://download\.savannah\.(non)?gnu\.org/releases/(.+)$ ]]; then
++		echo "https://mirror.csclub.uwaterloo.ca/nongnu/${BASH_REMATCH[2]}"
++		echo "https://download-mirror.savannah.gnu.org/releases/${BASH_REMATCH[2]}"
++	elif [[ "$url" =~ ^https?://ftp\.gnu\.org/gnu/(.+)$ ]]; then
++		echo "https://mirrors.kernel.org/gnu/${BASH_REMATCH[1]}"
++	elif [[ "$url" =~ ^https?://ftp\.openbsd\.org/pub/OpenBSD/(.+)$ ]]; then
++		echo "https://cdn.openbsd.org/pub/OpenBSD/${BASH_REMATCH[1]}"
++	elif [[ "$url" =~ ^https?://invisible-mirror\.net/archives/(.+)$ ]]; then
++		echo "https://invisible-island.net/archives/${BASH_REMATCH[1]}"
++	elif [[ "$url" =~ ^https?://invisible-island\.net/archives/(.+)$ ]]; then
++		echo "https://invisible-mirror.net/archives/${BASH_REMATCH[1]}"
++	fi
++}
++
++# opsbook_debian_url <url>: Debian's upstream tarball of <name>-<version>.tar.{gz,xz,bz2} or .tgz, tried after the
++# origin (Debian ships most upstream tarballs byte for byte as <name>_<version>.orig.tar.*; the pool keeps the
++# versions Debian currently ships, so most lookups miss - harmless, the sha256 decides).
++opsbook_debian_url() {
++	local base="${1##*/}" name version ext dir
++	[[ "$base" =~ ^([a-z][a-z0-9+.]*(-[a-z][a-z0-9+.]*)*)-([0-9][A-Za-z0-9.+~-]*)\.(tar\.gz|tar\.xz|tar\.bz2|tgz)$ ]] || return 0
++	name="${BASH_REMATCH[1]}"; version="${BASH_REMATCH[3]}"; ext="${BASH_REMATCH[4]}"
++	[ "$ext" != tgz ] || ext=tar.gz
++	if [[ "$name" == lib?* ]]; then dir="${name:0:4}"; else dir="${name:0:1}"; fi
++	echo "https://deb.debian.org/debian/pool/main/$dir/$name/${name}_$version.orig.$ext"
++}
++
++# opsbook_cache_store <file> <sha256>: keep a verified download in the content-addressed cache when the build made
++# one ($TERMUX_SCRIPTDIR/opsbook-source-cache/by-sha256, laid out by the generator and harvested by opsbook-build.sh)
++opsbook_cache_store() {
++	local dir="${TERMUX_SCRIPTDIR-}/opsbook-source-cache/by-sha256"
++	[ -n "${TERMUX_SCRIPTDIR-}" ] && [ -d "$dir" ] && [ -w "$dir" ] || return 0
++	[ ! -e "$dir/$2" ] || return 0
++	if cp "$1" "$dir/.$2.$$" 2>/dev/null; then mv -f "$dir/.$2.$$" "$dir/$2" 2>/dev/null || rm -f "$dir/.$2.$$"; fi
++	return 0
++}
++
++termux_download() {
++	if [[ $# != 2 ]] && [[ $# != 3 ]]; then
++		opsbook_orig_termux_download "$@"
++		return
++	fi
++	local URL="$1" DESTINATION="$2" CHECKSUM="${3:-SKIP_CHECKSUM}"
++	if [[ ! "$CHECKSUM" =~ ^[0-9a-f]{64}$ ]] || [[ "$URL" == file://* ]]; then
++		opsbook_orig_termux_download "$@"
++		return
++	fi
++	if [ -f "$DESTINATION" ] && [ "$(sha256sum "$DESTINATION" | cut -d' ' -f1)" == "$CHECKSUM" ]; then
++		return 0
++	fi
++
++	local cached
++	if [ -n "${TERMUX_SCRIPTDIR-}" ]; then
++		for cached in "$TERMUX_SCRIPTDIR/opsbook-source-cache/${URL##*/}" "$TERMUX_SCRIPTDIR/opsbook-source-cache/by-sha256/$CHECKSUM"; do
++			[ -f "$cached" ] || continue
++			if [ "$(sha256sum "$cached" | cut -d' ' -f1)" == "$CHECKSUM" ]; then
++				echo "Using ${URL##*/} from the opsbook source cache (${cached#"$TERMUX_SCRIPTDIR/"}, sha256 matches)"
++				cp "$cached" "$DESTINATION.opsbook.$$" && mv -f "$DESTINATION.opsbook.$$" "$DESTINATION"
++				return
++			fi
++			echo "opsbook source cache: ${cached#"$TERMUX_SCRIPTDIR/"} does not match the recipe's sha256, ignored" 1>&2
++		done
++	fi
++
++	local -a candidates=() again=()
++	local candidate seen=" " round errfile
++	while IFS= read -r candidate; do
++		[ -n "$candidate" ] && [[ "$seen" != *" $candidate "* ]] || continue
++		seen+="$candidate "
++		candidates+=("$candidate")
++	done < <(opsbook_mirror_urls "$URL"; echo "$URL"; opsbook_debian_url "$URL")
++	errfile=$(mktemp "${TERMUX_PKG_TMPDIR:-${TMPDIR:-/tmp}}/opsbook-download.XXXXXXXXX")
++	for (( round=1; round <= 5; round++ )); do
++		again=()
++		for candidate in "${candidates[@]}"; do
++			# upstream's messages (and curl's progress) are shown after each try: they are read for the reason
++			if opsbook_orig_termux_download "$candidate" "$DESTINATION" "$CHECKSUM" 2>"$errfile"; then
++				cat "$errfile" 1>&2
++				rm -f "$errfile"
++				[ "$candidate" == "$URL" ] || echo "opsbook: ${URL##*/} taken from $candidate (the recipe's sha256 matches)"
++				opsbook_cache_store "$DESTINATION" "$CHECKSUM"
++				return 0
++			fi
++			cat "$errfile" 1>&2
++			if grep -q '^Wrong checksum' "$errfile"; then
++				again+=("$candidate")
++			fi
++		done
++		[ "${#again[@]}" -gt 0 ] || break
++		candidates=("${again[@]}")
++		if (( round < 5 )); then
++			echo "opsbook: no candidate had ${URL##*/} with the recipe's sha256 (round $round of 5), again in 30 s: ${candidates[*]}" 1>&2
++			sleep 30
++		fi
++	done
++	rm -f "$errfile"
++	echo "opsbook: no source for ${URL##*/} matched the recipe's sha256 $CHECKSUM (origin $URL)" 1>&2
++	return 1
++}
++
+ # Make script standalone executable as well as sourceable
+ if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
+ 	termux_download "$@"

@@ -230,6 +230,19 @@ refuse "a missing user id" lc "${LCB/ISLAND_USER=11
 /}"
 refuse "port 8022 in the file" lc "${LCB/ISLAND_PORT=8122/ISLAND_PORT=8022}"
 refuse "port 8022 as a flag" lc "$LCB" --knox-port 8022
+COMMITTED_PIN="$(tr -d '[:space:]' < "$REPO/opsbook/termux-packages.pin")"
+if [[ "$COMMITTED_PIN" =~ ^[0-9a-f]{40}$ ]]; then ok "opsbook/termux-packages.pin holds one full commit id"; else bad "opsbook/termux-packages.pin holds one full commit id"; fi
+if lc "$LCB" && grep -qF "pin      $COMMITTED_PIN (opsbook/termux-packages.pin)" "$T/lc.out"; then ok "no pin flag: the committed pin, not the branch tip"; else bad "no pin flag: the committed pin, not the branch tip"; fi
+if lc "$LCB" --termux-packages-commit tip && grep -q 'pin      termux-packages at its branch tip (tip (asked for))' "$T/lc.out"; then ok "'tip' asks for the branch tip"; else bad "'tip' asks for the branch tip"; fi
+if lc "$LCB" --termux-packages-commit 0123456789abcdef0123456789abcdef01234567 && grep -qF 'pin      0123456789abcdef0123456789abcdef01234567 (--termux-packages-commit)' "$T/lc.out"; then ok "a commit given as a flag beats the file"; else bad "a commit given as a flag beats the file"; fi
+refuse "a branch name as --termux-packages-commit" lc "$LCB" --termux-packages-commit master
+mkdir -p "$T/nopin/opsbook"; cp "$REPO/opsbook/opsbook-build.sh" "$T/nopin/opsbook/"
+refuse "no pin flag and no committed pin file" "$T/nopin/opsbook/opsbook-build.sh" --config "$T/lc1.conf" --out "$T/np-out" --dry-run
+echo "master" > "$T/nopin/opsbook/termux-packages.pin"
+refuse "a pin file that holds no full commit id" "$T/nopin/opsbook/opsbook-build.sh" --config "$T/lc1.conf" --out "$T/np-out" --dry-run
+if lc "$LCB" --source-cache-dir "$T/srccache" && grep -qF "sources  cache $T/srccache" "$T/lc.out"; then ok "--source-cache-dir reaches the plan"; else bad "--source-cache-dir reaches the plan"; fi
+refuse "--source-cache-dir inside termux* at the repo's top level (build-termux.sh removes it)" lc "$LCB" --source-cache-dir "$REPO/termux-cache"
+refuse "--source-cache-dir with a space" lc "$LCB" --source-cache-dir "$T/a b"
 refuse "a missing --config file" "$REPO/opsbook/opsbook-build.sh" --config "$T/none.conf" --dry-run
 expect "--help with an unreadable --config still prints the help" "$REPO/opsbook/opsbook-build.sh" --config "$T/none.conf" --help
 

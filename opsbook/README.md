@@ -21,30 +21,37 @@ The user ids and the ports have no default (a port is never 8022, the primary Te
 Island `termux.island`, Knox `termux.knox`, both listening on 127.0.0.1; aarch64 only; the GUI, X11, API, widget,
 float, styling and Tasker plugins left out (Boot stays). The names avoid `com.termux` (the generator's check
 refuses it: its renames are a global sed). `f-droid-patches/bootstrap-patches/opsbook-libxslt-gnome-mirror.patch` fetches libxslt 1.1.45 from
-download.gnome.org (GNOME's published sha256) because gitlab.gnome.org answers 406 to the builder's curl; it is
+download.gnome.org (GNOME's published sha256) because gitlab.gnome.org answered 406 to the builder's curl; it is
 pinned to 1.1.45, so a libxslt bump upstream makes `patch` reject it - refresh the URL and sha256 then; it sets
-`TERMUX_PKG_FORCE_CMAKE=true` (the release tarball ships configure as well). `opsbook-source-mirrors.patch` moves
-attr and acl from download.savannah.gnu.org to the csclub nongnu mirror and openssh from ftp.openbsd.org to
-cdn.openbsd.org: both origins reset every connection from the build machine (November 2026); it also moves apr-util 1.6.5 (git
-needs it) from downloads.apache.org to archive.apache.org, where Apache keeps a superseded release (404 since
-November 2026; apr's own recipe already names the archive). The recipes' sha256 are unchanged.
-`opsbook-download-checksum-retry.patch` makes termux_download retry the whole download (5 attempts, 30 s apart)
-when the checksum does not match: salsa.debian.org cut apt's archive short with a clean HTTP 200 three times in
-four; the checksum stays the only gate. The same patch first looks in a local source cache: files in
-`opsbook/source-cache/` (git-ignored), named as the upstream URL's last segment, are copied next to the packages
-tree before the build and used only when the recipe's sha256 matches (anything else falls through to the
-download). The build machine keeps `apt-2.8.4.tar.bz2` there (sha256 13b4cf69…, the recipe's value) since salsa.debian.org
-began refusing it outright (HTTP/2 PROTOCOL_ERROR, November 2026). The retry loop covers only a checksum mismatch: a
-curl failure returns after upstream's own two retries, so while salsa refuses, the cache is required for apt -
-on another machine, put the file there first. BUILDINFO lists each cached file with its sha256 (`source_cache:`).
+`TERMUX_PKG_FORCE_CMAKE=true` (the release tarball ships configure as well).
 
-**Version pins.** termux-packages is cloned at its branch tip unless `--termux-packages-commit <full sha>` pins it
-(`OPSBOOK_TERMUX_PACKAGES_COMMIT` for build-termux.sh); in a run of both profiles the second takes the commit the
-first one got, and BUILDINFO records it (`<profile>.termux_packages_commit`) for a later `--only` run. An upstream
-bump makes `patch` reject these: libxslt
-1.1.45 (the gnome mirror patch), attr 2.6.0, acl 2.4.0 and openssh 10.6p2 (the mirrors patch: its context holds
-each recipe's version lines), and termux_download.sh's body around the download (the retry patch). On a
-rejection, refresh the patch against the new recipe and check the sha256 against the new origin.
+**Downloads.** `opsbook-download-fallback.patch` wraps upstream's termux_download (its body stays upstream's; the
+patch is one insert-only hunk against the file's last lines, so a recipe bump never touches it). For a source with a
+sha256 it tries, in order: the file already at the destination; the local source cache - `opsbook/source-cache/`
+(git-ignored, files named as the upstream URL's last segment, kept by hand) and `by-sha256/` (below); same-file
+mirrors for origins that refuse or reset the builders (downloads.apache.org -> archive.apache.org/dist,
+download.savannah -> the csclub nongnu mirror and download-mirror.savannah.gnu.org, ftp.gnu.org -> mirrors.kernel.org,
+ftp.openbsd.org -> cdn.openbsd.org, invisible-mirror.net <-> invisible-island.net); the origin; Debian's pool
+(`<name>_<version>.orig.tar.*`, byte for byte upstream's tarball for most packages - dialog's is). Every candidate
+goes through upstream's download and checksum check, so nothing but the recipe's exact bytes is ever used. A
+candidate that answers with other bytes (a transfer cut short, a page served to a datacentre address instead of the
+file) gets up to five rounds 30 s apart; one that fails outright has had upstream's retries. Without a sha256 the
+origin alone is tried, as upstream does. The build machine keeps `apt-2.8.4.tar.bz2` in `opsbook/source-cache/`
+(sha256 13b4cf69…, the recipe's value) since salsa.debian.org began refusing it (HTTP/2 PROTOCOL_ERROR, November
+2026) - salsa's archive is generated, no mirror has those bytes; on another machine, put the file there first.
+BUILDINFO lists each hand-kept file with its sha256 (`source_cache:`).
+Every verified download is also stored under `termux-packages-main/opsbook-source-cache/by-sha256/<sha256>`;
+`--source-cache-dir DIR` seeds each build from DIR and copies new files back after every step that downloads, failed
+or not (the CI keeps DIR in GitHub's cache). `opsbook/PATCHES.md` lists every patch file with its origin, purpose,
+whether it is still needed and whether a version bump breaks it.
+
+**Version pins.** termux-packages is built at the commit in `opsbook/termux-packages.pin` (committed; the verifier
+reads the same file) unless `--termux-packages-commit <full sha>` names another one; `--termux-packages-commit tip`
+builds the branch tip, and in a run of both profiles the second then takes the commit the first one got
+(`OPSBOOK_TERMUX_PACKAGES_COMMIT` for build-termux.sh, which on its own still clones the tip). BUILDINFO records the
+commit (`<profile>.termux_packages_commit`) and where it came from (`termux_packages_pin_source`). Moving the pin is a
+commit of that file. An upstream bump makes `patch` reject libxslt 1.1.45 (the gnome mirror patch: its context holds
+the recipe's version lines); refresh it against the new recipe and check the sha256 against the new origin.
 The output is `opsbook-out/<UTC stamp>/` (git-ignored, must be new or empty): `island/` and `knox/` with
 `*-debugsigned.apk` and the build logs, `BUILDINFO` (fork commit, key fingerprint, the termux repos' commits,
 the builder image digest, exit codes, timings) and `SHA256SUMS`. Give `--out` a folder outside every synced
