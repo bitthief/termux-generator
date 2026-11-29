@@ -65,6 +65,7 @@ jobs:
           TERMUX_TOOLS_SRC="$RUNNER_TEMP/dl/termux-tools" bash opsbook/test-calling-user.sh
           bash opsbook/test-own-repo.sh
           bash opsbook/test-download-fallback.sh
+          bash opsbook/test-ci-pack.sh
       - name: The build script's argument check (dry run with example values)
         run: |
           set -euo pipefail
