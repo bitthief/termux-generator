@@ -118,6 +118,7 @@ jobs:
           bash opsbook/test-key-only-sshd.sh
           bash opsbook/test-calling-user.sh
           bash opsbook/test-own-repo.sh
+          bash opsbook/test-ci-pack.sh
           # the download wrapper against upstream's own termux_download.sh at the pin: the termux-packages clone does
           # not exist yet (build-termux.sh makes it inside the Build step), so that one file is fetched by commit;
           # without it, against the test's stand-in
@@ -198,14 +199,25 @@ jobs:
         run: |
           cd opsbook-out/ci 2>/dev/null || exit 0
           find . -type f ! -name ARTIFACT-SHA256SUMS ! -path './*/bootstrap/*' | LC_ALL=C sort | xargs -d '\n' sha256sum > ARTIFACT-SHA256SUMS
+      - name: Pack (one .zip - upload-artifact refuses a ':' in a name, and every Debian epoch has one)
+        if: always()
+        run: |
+          # run 46230070063 failed here on ca-certificates-java_1:2026.11.05-1_all.deb; inside a zip the names travel
+          # unrenamed, so ARTIFACT-SHA256SUMS still checks after unzip. The bootstrap folders stay out, as before.
+          [ -d opsbook-out/ci ] || exit 0
+          opsbook/ci-pack.sh opsbook-out/ci "opsbook-out/opsbook-$PROFILE-build-check.zip"
       - name: Upload
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: opsbook-${{ inputs.profile }}-build-check-never-signed
+          # the zip, and the measurement beside it in plain view (also when the pack failed): names without a colon
           path: |
-            opsbook-out/ci
-            !opsbook-out/ci/*/bootstrap
+            opsbook-out/*.zip
+            opsbook-out/ci/MEASUREMENT
+            opsbook-out/ci/disk-samples.txt
+            opsbook-out/ci/ARTIFACT-SHA256SUMS
+          if-no-files-found: warn
           retention-days: 7
       - name: Prepare the source cache for saving
         id: srcsave
