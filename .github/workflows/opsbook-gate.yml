@@ -66,6 +66,7 @@ jobs:
           bash opsbook/test-own-repo.sh
           bash opsbook/test-download-fallback.sh
           bash opsbook/test-ci-pack.sh
+          bash opsbook/test-ubuntu-index-retry.sh
       - name: The build script's argument check (dry run with example values)
         run: |
           set -euo pipefail
